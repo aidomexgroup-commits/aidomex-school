@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { audit } from "../lib/audit";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -24,6 +25,8 @@ app.put("/branding", async (c) => {
   const r = requireRole("owner","admin")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   await run(c.env.DB, "UPDATE tenants SET branding_json=?, updated_at=? WHERE id=?", [JSON.stringify(body || {}), new Date().toISOString(), t.tenantId]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.branding_updated", targetType: "tenant", targetId: t.tenantId });
   return c.json({ ok: true });
 });
 
@@ -39,6 +42,8 @@ app.post("/campuses", async (c) => {
   const body = await c.req.json().catch(() => null);
   const id = newId("cmp");
   await run(c.env.DB, "INSERT INTO campuses (id, tenant_id, name, address) VALUES (?,?,?,?)", [id, t.tenantId, body?.name || "Main", body?.address || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "campus.created", targetType: "campus", targetId: id });
   return c.json({ id }, 201);
 });
 
@@ -59,6 +64,8 @@ app.post("/classes", async (c) => {
   const id = newId("cls");
   await run(c.env.DB, "INSERT INTO classes (id, tenant_id, campus_id, academic_year_id, name, level) VALUES (?,?,?,?,?,?)",
     [id, t.tenantId, d.campusId || null, d.academicYearId || null, d.name, d.level || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "class.created", targetType: "class", targetId: id });
   return c.json({ id }, 201);
 });
 
@@ -74,6 +81,8 @@ app.post("/subjects", async (c) => {
   const body = await c.req.json().catch(() => null);
   const id = newId("sub");
   await run(c.env.DB, "INSERT INTO subjects (id, tenant_id, name, code) VALUES (?,?,?,?)", [id, t.tenantId, body?.name || "Subject", body?.code || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "subject.created", targetType: "subject", targetId: id });
   return c.json({ id }, 201);
 });
 
@@ -90,6 +99,8 @@ app.post("/academic-years", async (c) => {
   const id = newId("ay");
   await run(c.env.DB, "INSERT INTO academic_years (id, tenant_id, name, start_date, end_date, is_current) VALUES (?,?,?,?,?,?)",
     [id, t.tenantId, body?.name || "2026", body?.startDate || "2026-01-01", body?.endDate || "2026-12-31", body?.isCurrent ? 1 : 0]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "academic_year.created", targetType: "academic_year", targetId: id });
   return c.json({ id }, 201);
 });
 
@@ -106,6 +117,8 @@ app.post("/staff", async (c) => {
   const id = newId("stf");
   await run(c.env.DB, "INSERT INTO staff (id, tenant_id, full_name, role, department) VALUES (?,?,?,?,?)",
     [id, t.tenantId, body?.fullName || "Staff", body?.role || null, body?.department || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.created", targetType: "staff", targetId: id });
   return c.json({ id }, 201);
 });
 

@@ -14,6 +14,7 @@ import platformRoutes from "./routes/platform";
 import admissionRoutes from "./routes/admissions";
 import curriculumRoutes from "./routes/curriculum";
 import portalRoutes from "./routes/portals";
+import orgRoutes from "./routes/org";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -35,6 +36,7 @@ app.route("/api/platform", platformRoutes);
 app.route("/api/admissions", admissionRoutes);
 app.route("/api/curriculum", curriculumRoutes);
 app.route("/api/portal", portalRoutes);
+app.route("/api/org", orgRoutes);
 
 // 404 for api
 app.all("/api/*", (c) => c.json({ error: "not found" }, 404));

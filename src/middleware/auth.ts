@@ -3,6 +3,27 @@ import type { Env, AppVariables, AuthUser, Membership } from "../types";
 import { verifyToken } from "../lib/auth";
 import { first } from "../lib/db";
 
+export async function hasPermission(db: D1Database, role: string, permission: string): Promise<boolean> {
+  const row = await first(db, "SELECT 1 as ok FROM role_permissions WHERE role=? AND permission=?", [role, permission]);
+  return !!row;
+}
+
+export function requirePermission(...perms: string[]) {
+  return async (c: Context<{ Bindings: Env; Variables: AppVariables }>) => {
+    const user = c.get("user");
+    const membership = c.get("membership");
+    const tenant = c.get("tenant");
+    if (!user) return c.json({ error: "unauthorized" }, 401);
+    if (user.isPlatformAdmin && !tenant) return null;
+    if (!membership) return c.json({ error: "forbidden" }, 403);
+    for (const p of perms) {
+      if (await hasPermission(c.env.DB, membership.role, p)) return null;
+    }
+    if (user.isPlatformAdmin) return null;
+    return c.json({ error: "forbidden" }, 403);
+  };
+}
+
 export async function authMiddleware(c: Context<{ Bindings: Env; Variables: AppVariables }>, next: any) {
   const auth = c.req.header("authorization");
   if (!auth || !auth.startsWith("Bearer ")) {

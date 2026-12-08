@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { audit } from "../lib/audit";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -38,6 +39,8 @@ app.post("/schedules", async (c) => {
   const id = newId("fs");
   await run(c.env.DB, "INSERT INTO fee_schedules (id, tenant_id, name, class_id, term_id, amount, currency, due_date) VALUES (?,?,?,?,?,?,?,?)",
     [id, t.tenantId, d.name, d.classId || null, d.termId || null, d.amount, d.currency, d.dueDate || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "fee_schedule.created", targetType: "fee_schedule", targetId: id });
   return c.json({ id }, 201);
 });
 
@@ -74,6 +77,8 @@ app.post("/invoices", async (c) => {
   const ref = `INV-${Date.now().toString(36).toUpperCase()}`;
   await run(c.env.DB, "INSERT INTO invoices (id, tenant_id, student_id, fee_schedule_id, reference, amount, currency, due_date) VALUES (?,?,?,?,?,?,?,?)",
     [id, t.tenantId, d.studentId, d.feeScheduleId || null, ref, d.amount, d.currency, d.dueDate || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "invoice.created", targetType: "invoice", targetId: id });
   return c.json({ id, reference: ref }, 201);
 });
 

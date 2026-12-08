@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { requireAuth } from "../middleware/auth";
+import { audit } from "../lib/audit";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -34,6 +35,8 @@ app.post("/tenants/:id/status", async (c) => {
   const status = body?.status;
   if (!["trial","active","suspended","cancelled"].includes(status)) return c.json({ error: "invalid status" }, 400);
   await run(c.env.DB, "UPDATE tenants SET status=?, updated_at=? WHERE id=?", [status, new Date().toISOString(), c.req.param("id")]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: null, actorUserId: user.id, action: "platform.tenant_status_changed", targetType: "tenant", targetId: c.req.param("id"), metadata: { status } });
   return c.json({ ok: true });
 });
 

@@ -10,6 +10,7 @@ import Fees from "./pages/Fees";
 import Payments from "./pages/Payments";
 import Settings from "./pages/Settings";
 import Platform from "./pages/Platform";
+import Org from "./pages/Org";
 import AppShell from "./components/layout/AppShell";
 
 function PrivateRoute({ children }: { children: React.ReactElement }) {
@@ -32,6 +33,7 @@ export default function App() {
         <Route path="/fees" element={<Fees />} />
         <Route path="/payments" element={<Payments />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/org" element={<Org />} />
         <Route path="/platform" element={<Platform />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

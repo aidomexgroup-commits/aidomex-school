@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { audit } from "../lib/audit";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -99,6 +100,8 @@ app.post("/intents", async (c) => {
   const idem = crypto.randomUUID();
   await run(c.env.DB, "INSERT INTO payment_intents (id, tenant_id, invoice_id, amount, currency, channel, idempotency_key) VALUES (?,?,?,?,?,?,?)",
     [id, t.tenantId, d.invoiceId, d.amount, d.currency, d.channel, idem]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "payment_intent.created", targetType: "payment_intent", targetId: id });
   // provider adapter: return checkout instructions (mock)
   return c.json({ id, idempotencyKey: idem, checkout: { provider: d.channel, status: "initiated", message: "Redirect to provider checkout (sandbox)" } }, 201);
 });

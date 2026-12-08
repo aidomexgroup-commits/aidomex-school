@@ -11,6 +11,7 @@ const navItems = [
   { to: "/fees", label: "Fees", icon: "¢" },
   { to: "/payments", label: "Payments", icon: "↔" },
   { to: "/settings", label: "Settings", icon: "⚙" },
+  { to: "/org", label: "Org & Setup", icon: "▢" },
 ];
 
 export default function AppShell() {
