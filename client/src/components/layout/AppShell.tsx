@@ -17,6 +17,7 @@ const navItems = [
   { to: "/student", label: "Student Portal", icon: "S" },
   { to: "/analytics", label: "Analytics", icon: "▨" },
   { to: "/lms", label: "Learning", icon: "L" },
+  { to: "/grading", label: "Grading", icon: "G" },
   { to: "/settings", label: "Settings", icon: "⚙" },
   { to: "/org", label: "Org & Setup", icon: "▢" },
 ];

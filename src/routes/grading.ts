@@ -1,0 +1,214 @@
+import { Hono } from "hono";
+import type { Env, AppVariables } from "../types";
+import { all, first, run, newId } from "../lib/db";
+import { audit } from "../lib/audit";
+import { z } from "zod";
+import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+
+const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+app.use("*", async (c, next) => { const r = requireAuth(c); if (r) return r; const t = requireTenant(c); if (t) return t; await next(); });
+const manage = (c: any) => requireRole("owner","admin","teacher")(c);
+const approve = (c: any) => requireRole("owner","admin")(c);
+
+// ---------- Grading schemes ----------
+app.get("/schemes", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM grading_schemes WHERE tenant_id=? ORDER BY created_at DESC", [t.tenantId]);
+  return c.json({ schemes: rows });
+});
+app.post("/schemes", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("gs");
+  await run(c.env.DB, "INSERT INTO grading_schemes (id, tenant_id, name, education_level, effective_from, is_default) VALUES (?,?,?,?,?,?)",
+    [id, t.tenantId, body?.name || "Scheme", body?.educationLevel || null, body?.effectiveFrom || null, body?.isDefault ? 1 : 0]);
+  return c.json({ id }, 201);
+});
+app.get("/schemes/:id/boundaries", async (c) => {
+  const rows = await all(c.env.DB, "SELECT * FROM grade_boundaries WHERE scheme_id=? ORDER BY sort_order", [c.req.param("id")]);
+  return c.json({ boundaries: rows });
+});
+app.post("/schemes/:id/boundaries", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("gb");
+  await run(c.env.DB, "INSERT INTO grade_boundaries (id, scheme_id, min_score, max_score, grade, descriptor, sort_order) VALUES (?,?,?,?,?,?,?)",
+    [id, c.req.param("id"), body?.minScore ?? 0, body?.maxScore ?? 100, body?.grade || "A", body?.descriptor || null, body?.sortOrder || 0]);
+  return c.json({ id }, 201);
+});
+
+// ---------- Assessments ----------
+app.get("/assessments", async (c) => {
+  const t = c.get("tenant")!;
+  const classId = c.req.query("classId");
+  const subjectId = c.req.query("subjectId");
+  const termId = c.req.query("termId");
+  let sql = "SELECT a.*, c.name as class_name, s.name as subject_name FROM assessments a LEFT JOIN classes c ON c.id=a.class_id LEFT JOIN subjects s ON s.id=a.subject_id WHERE a.tenant_id=?";
+  const params: any[] = [t.tenantId];
+  if (classId) { sql += " AND a.class_id=?"; params.push(classId); }
+  if (subjectId) { sql += " AND a.subject_id=?"; params.push(subjectId); }
+  if (termId) { sql += " AND a.term_id=?"; params.push(termId); }
+  sql += " ORDER BY a.created_at DESC";
+  const rows = await all(c.env.DB, sql, params);
+  return c.json({ assessments: rows });
+});
+app.post("/assessments", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("asm");
+  const user = c.get("user")!;
+  await run(c.env.DB, "INSERT INTO assessments (id, tenant_id, academic_year_id, term_id, class_id, stream_id, subject_id, teacher_user_id, curriculum_framework_id, title, category, max_marks, weight, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.academicYearId || null, body?.termId || null, body?.classId || null, body?.streamId || null, body?.subjectId || null, body?.teacherUserId || user.id, body?.curriculumFrameworkId || null, body?.title || "Assessment", body?.category || "continuous", body?.maxMarks || 100, body?.weight || 1, "draft"]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "assessment.created", targetType: "assessment", targetId: id });
+  return c.json({ id }, 201);
+});
+app.put("/assessments/:id/status", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  await run(c.env.DB, "UPDATE assessments SET status=?, updated_at=? WHERE tenant_id=? AND id=?", [body?.status || "open", new Date().toISOString(), t.tenantId, c.req.param("id")]);
+  return c.json({ ok: true });
+});
+
+// ---------- Results ----------
+app.get("/results", async (c) => {
+  const t = c.get("tenant")!;
+  const assessmentId = c.req.query("assessmentId");
+  if (!assessmentId) return c.json({ error: "assessmentId required" }, 400);
+  const rows = await all(c.env.DB, "SELECT r.*, s.first_name, s.last_name FROM assessment_results r JOIN students s ON s.id=r.student_id WHERE r.tenant_id=? AND r.assessment_id=? ORDER BY s.last_name", [t.tenantId, assessmentId]);
+  return c.json({ results: rows });
+});
+app.post("/results", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const user = c.get("user")!;
+  const records = body?.records || [];
+  for (const rec of records) {
+    const existing = await first(c.env.DB, "SELECT id FROM assessment_results WHERE tenant_id=? AND assessment_id=? AND student_id=?", [t.tenantId, body.assessmentId, rec.studentId]);
+    const pct = body?.maxMarks ? (Number(rec.rawMark || 0) / Number(body.maxMarks)) * 100 : null;
+    if (existing) {
+      await run(c.env.DB, "UPDATE assessment_results SET raw_mark=?, percentage=?, grade=?, teacher_comment=?, status=?, recorded_by=?, recorded_at=? WHERE tenant_id=? AND id=?",
+        [rec.rawMark ?? null, pct, rec.grade || null, rec.comment || null, rec.status || "draft", user.id, new Date().toISOString(), t.tenantId, existing.id]);
+    } else {
+      await run(c.env.DB, "INSERT INTO assessment_results (id, tenant_id, assessment_id, student_id, raw_mark, percentage, grade, status, teacher_comment, recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [newId("res"), t.tenantId, body.assessmentId, rec.studentId, rec.rawMark ?? null, pct, rec.grade || null, rec.status || "draft", rec.comment || null, user.id]);
+    }
+  }
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "results.saved", targetType: "assessment", targetId: body.assessmentId, metadata: { count: records.length } });
+  return c.json({ ok: true, count: records.length });
+});
+app.put("/results/:id/status", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  await run(c.env.DB, "UPDATE assessment_results SET status=? WHERE tenant_id=? AND id=?", [body?.status || "submitted", t.tenantId, c.req.param("id")]);
+  return c.json({ ok: true });
+});
+
+// ---------- Result approvals ----------
+app.get("/approvals", async (c) => {
+  const t = c.get("tenant")!;
+  const assessmentId = c.req.query("assessmentId");
+  let sql = "SELECT * FROM result_approvals WHERE tenant_id=?";
+  const params: any[] = [t.tenantId];
+  if (assessmentId) { sql += " AND assessment_id=?"; params.push(assessmentId); }
+  const rows = await all(c.env.DB, sql, params);
+  return c.json({ approvals: rows });
+});
+app.post("/approvals", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("appr");
+  const user = c.get("user")!;
+  await run(c.env.DB, "INSERT INTO result_approvals (id, tenant_id, assessment_id, report_card_id, stage, status, approver_user_id, comments, approved_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.assessmentId || null, body?.reportCardId || null, body?.stage || "headteacher", body?.status || "approved", user.id, body?.comments || null, new Date().toISOString()]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "results.approved", targetType: "assessment", targetId: body?.assessmentId || null });
+  return c.json({ id }, 201);
+});
+
+// ---------- Report cards ----------
+app.get("/report-cards", async (c) => {
+  const t = c.get("tenant")!;
+  const studentId = c.req.query("studentId");
+  const termId = c.req.query("termId");
+  let sql = "SELECT rc.*, s.first_name, s.last_name FROM report_cards rc JOIN students s ON s.id=rc.student_id WHERE rc.tenant_id=?";
+  const params: any[] = [t.tenantId];
+  if (studentId) { sql += " AND rc.student_id=?"; params.push(studentId); }
+  if (termId) { sql += " AND rc.term_id=?"; params.push(termId); }
+  sql += " ORDER BY rc.generated_at DESC";
+  const rows = await all(c.env.DB, sql, params);
+  return c.json({ reportCards: rows });
+});
+app.post("/report-cards", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("rc");
+  const user = c.get("user")!;
+  await run(c.env.DB, "INSERT INTO report_cards (id, tenant_id, student_id, academic_year_id, term_id, class_id, grading_scheme_id, status, generated_by, template_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.studentId, body?.academicYearId || null, body?.termId || null, body?.classId || null, body?.gradingSchemeId || null, "draft", user.id, body?.templateJson ? JSON.stringify(body.templateJson) : null]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "report_card.generated", targetType: "report_card", targetId: id });
+  return c.json({ id }, 201);
+});
+app.put("/report-cards/:id/status", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  await run(c.env.DB, "UPDATE report_cards SET status=? WHERE tenant_id=? AND id=?", [body?.status || "published", t.tenantId, c.req.param("id")]);
+  return c.json({ ok: true });
+});
+
+// ---------- Progression ----------
+app.get("/progression", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT p.*, s.first_name, s.last_name FROM student_progression p JOIN students s ON s.id=p.student_id WHERE p.tenant_id=? ORDER BY p.created_at DESC", [t.tenantId]);
+  return c.json({ progression: rows });
+});
+app.post("/progression", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("prog");
+  const user = c.get("user")!;
+  await run(c.env.DB, "INSERT INTO student_progression (id, tenant_id, student_id, from_class_id, to_class_id, academic_year_id, decision, approved_by, reason) VALUES (?,?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.studentId, body?.fromClassId || null, body?.toClassId || null, body?.academicYearId || null, body?.decision || "pending", user.id, body?.reason || null]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "progression.recorded", targetType: "student_progression", targetId: id });
+  return c.json({ id }, 201);
+});
+
+// ---------- Exam timetables ----------
+app.get("/exams", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM exam_timetables WHERE tenant_id=? ORDER BY start_date", [t.tenantId]);
+  return c.json({ exams: rows });
+});
+app.post("/exams", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("exam");
+  await run(c.env.DB, "INSERT INTO exam_timetables (id, tenant_id, academic_year_id, term_id, title, start_date, end_date) VALUES (?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.academicYearId || null, body?.termId || null, body?.title || "Examination", body?.startDate || null, body?.endDate || null]);
+  return c.json({ id }, 201);
+});
+app.get("/exams/:id/entries", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT e.*, c.name as class_name, s.name as subject_name FROM exam_entries e LEFT JOIN classes c ON c.id=e.class_id LEFT JOIN subjects s ON s.id=e.subject_id WHERE e.tenant_id=? AND e.exam_timetable_id=? ORDER BY e.date, e.start_time", [t.tenantId, c.req.param("id")]);
+  return c.json({ entries: rows });
+});
+app.post("/exams/:id/entries", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("exe");
+  await run(c.env.DB, "INSERT INTO exam_entries (id, tenant_id, exam_timetable_id, class_id, subject_id, date, start_time, end_time, room, invigilator_user_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, c.req.param("id"), body?.classId || null, body?.subjectId || null, body?.date || null, body?.startTime || null, body?.endTime || null, body?.room || null, body?.invigilatorUserId || null]);
+  return c.json({ id }, 201);
+});
+
+export default app;
