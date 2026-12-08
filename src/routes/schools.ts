@@ -1,0 +1,112 @@
+import { Hono } from "hono";
+import type { Env, AppVariables } from "../types";
+import { all, first, run, newId } from "../lib/db";
+import { z } from "zod";
+import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+
+const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+app.use("*", async (c, next) => {
+  const r = requireAuth(c); if (r) return r;
+  const t = requireTenant(c); if (t) return t;
+  await next();
+});
+
+// Tenant info
+app.get("/", async (c) => {
+  const t = c.get("tenant")!;
+  const row = await first(c.env.DB, "SELECT id, slug, name, branding_json, custom_domain, status FROM tenants WHERE id=?", [t.tenantId]);
+  return c.json({ tenant: row });
+});
+
+app.put("/branding", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  await run(c.env.DB, "UPDATE tenants SET branding_json=?, updated_at=? WHERE id=?", [JSON.stringify(body || {}), new Date().toISOString(), t.tenantId]);
+  return c.json({ ok: true });
+});
+
+// Campuses
+app.get("/campuses", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM campuses WHERE tenant_id=?", [t.tenantId]);
+  return c.json({ campuses: rows });
+});
+app.post("/campuses", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("cmp");
+  await run(c.env.DB, "INSERT INTO campuses (id, tenant_id, name, address) VALUES (?,?,?,?)", [id, t.tenantId, body?.name || "Main", body?.address || null]);
+  return c.json({ id }, 201);
+});
+
+// Classes
+app.get("/classes", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM classes WHERE tenant_id=? ORDER BY name", [t.tenantId]);
+  return c.json({ classes: rows });
+});
+const classSchema = z.object({ name: z.string().min(1), level: z.string().optional(), campusId: z.string().optional(), academicYearId: z.string().optional() });
+app.post("/classes", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const parsed = classSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+  const d = parsed.data;
+  const id = newId("cls");
+  await run(c.env.DB, "INSERT INTO classes (id, tenant_id, campus_id, academic_year_id, name, level) VALUES (?,?,?,?,?,?)",
+    [id, t.tenantId, d.campusId || null, d.academicYearId || null, d.name, d.level || null]);
+  return c.json({ id }, 201);
+});
+
+// Subjects
+app.get("/subjects", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM subjects WHERE tenant_id=? ORDER BY name", [t.tenantId]);
+  return c.json({ subjects: rows });
+});
+app.post("/subjects", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("sub");
+  await run(c.env.DB, "INSERT INTO subjects (id, tenant_id, name, code) VALUES (?,?,?,?)", [id, t.tenantId, body?.name || "Subject", body?.code || null]);
+  return c.json({ id }, 201);
+});
+
+// Academic years
+app.get("/academic-years", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM academic_years WHERE tenant_id=? ORDER BY start_date DESC", [t.tenantId]);
+  return c.json({ academicYears: rows });
+});
+app.post("/academic-years", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("ay");
+  await run(c.env.DB, "INSERT INTO academic_years (id, tenant_id, name, start_date, end_date, is_current) VALUES (?,?,?,?,?,?)",
+    [id, t.tenantId, body?.name || "2026", body?.startDate || "2026-01-01", body?.endDate || "2026-12-31", body?.isCurrent ? 1 : 0]);
+  return c.json({ id }, 201);
+});
+
+// Staff
+app.get("/staff", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM staff WHERE tenant_id=? ORDER BY full_name", [t.tenantId]);
+  return c.json({ staff: rows });
+});
+app.post("/staff", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = newId("stf");
+  await run(c.env.DB, "INSERT INTO staff (id, tenant_id, full_name, role, department) VALUES (?,?,?,?,?)",
+    [id, t.tenantId, body?.fullName || "Staff", body?.role || null, body?.department || null]);
+  return c.json({ id }, 201);
+});
+
+export default app;

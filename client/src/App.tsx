@@ -1,0 +1,40 @@
+import { Routes, Route, Navigate } from "react-router-dom";
+import { useAuth } from "./auth/AuthContext";
+import Landing from "./pages/Landing";
+import Login from "./pages/Login";
+import RegisterSchool from "./pages/RegisterSchool";
+import Dashboard from "./pages/Dashboard";
+import Students from "./pages/Students";
+import Attendance from "./pages/Attendance";
+import Fees from "./pages/Fees";
+import Payments from "./pages/Payments";
+import Settings from "./pages/Settings";
+import Platform from "./pages/Platform";
+import AppShell from "./components/layout/AppShell";
+
+function PrivateRoute({ children }: { children: React.ReactElement }) {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="p-8 text-center text-text-muted">Loading…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<RegisterSchool />} />
+      <Route element={<PrivateRoute><AppShell /></PrivateRoute>}>
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/students" element={<Students />} />
+        <Route path="/attendance" element={<Attendance />} />
+        <Route path="/fees" element={<Fees />} />
+        <Route path="/payments" element={<Payments />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/platform" element={<Platform />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

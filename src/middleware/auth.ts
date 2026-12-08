@@ -1,0 +1,67 @@
+import type { Context } from "hono";
+import type { Env, AppVariables, AuthUser, Membership } from "../types";
+import { verifyToken } from "../lib/auth";
+import { first } from "../lib/db";
+
+export async function authMiddleware(c: Context<{ Bindings: Env; Variables: AppVariables }>, next: any) {
+  const auth = c.req.header("authorization");
+  if (!auth || !auth.startsWith("Bearer ")) {
+    c.set("user", null);
+    c.set("membership", null);
+    await next();
+    return;
+  }
+  const token = auth.slice(7);
+  const payload = await verifyToken(c.env, token);
+  if (!payload) {
+    c.set("user", null);
+    c.set("membership", null);
+    await next();
+    return;
+  }
+  const user: AuthUser = {
+    id: payload.sub as string,
+    email: payload.email as string,
+    fullName: payload.name as string,
+    isPlatformAdmin: !!payload.platformAdmin,
+  };
+  c.set("user", user);
+
+  const tenant = c.get("tenant");
+  if (tenant && !user.isPlatformAdmin) {
+    const m = await first<any>(c.env.DB, "SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ? AND status='active'", [tenant.tenantId, user.id]);
+    if (m) {
+      c.set("membership", { tenantId: tenant.tenantId, role: m.role });
+    } else {
+      c.set("membership", null);
+    }
+  } else {
+    c.set("membership", null);
+  }
+  await next();
+}
+
+export function requireAuth(c: Context<{ Bindings: Env; Variables: AppVariables }>) {
+  const user = c.get("user");
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  return null;
+}
+
+export function requireRole(...roles: string[]) {
+  return (c: Context<{ Bindings: Env; Variables: AppVariables }>) => {
+    const user = c.get("user");
+    const membership = c.get("membership");
+    const tenant = c.get("tenant");
+    if (!user) return c.json({ error: "unauthorized" }, 401);
+    if (user.isPlatformAdmin && !tenant) return null; // platform scope
+    if (!membership) return c.json({ error: "forbidden" }, 403);
+    if (!roles.includes(membership.role) && !user.isPlatformAdmin) return c.json({ error: "forbidden" }, 403);
+    return null;
+  };
+}
+
+export function requireTenant(c: Context<{ Bindings: Env; Variables: AppVariables }>) {
+  const tenant = c.get("tenant");
+  if (!tenant) return c.json({ error: "tenant not resolved" }, 400);
+  return null;
+}

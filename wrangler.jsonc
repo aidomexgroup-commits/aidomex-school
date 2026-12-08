@@ -1,0 +1,37 @@
+{
+  "name": "aidomex",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  "assets": {
+    "directory": "./client/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aidomex-db",
+      "database_id": "fbcdfd5a-f7f2-47b2-878f-e5160ee8e5f6",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "aidomex-files" }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "NOTIFICATIONS", "queue": "aidomex-notifications" }
+    ],
+    "consumers": [
+      { "queue": "aidomex-notifications", "max_batch_size": 10, "max_batch_timeout": 5 }
+    ]
+  },
+  "vars": {
+    "ENVIRONMENT": "development",
+    "JWT_ISSUER": "aidomex"
+  }
+}

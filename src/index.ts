@@ -1,0 +1,64 @@
+import { Hono } from "hono";
+import type { Env, AppVariables } from "./types";
+import { tenantMiddleware } from "./middleware/tenant";
+import { authMiddleware } from "./middleware/auth";
+
+import authRoutes from "./routes/auth";
+import schoolRoutes from "./routes/schools";
+import studentRoutes from "./routes/students";
+import guardianRoutes from "./routes/guardians";
+import attendanceRoutes from "./routes/attendance";
+import feeRoutes from "./routes/fees";
+import paymentRoutes from "./routes/payments";
+import platformRoutes from "./routes/platform";
+import admissionRoutes from "./routes/admissions";
+import curriculumRoutes from "./routes/curriculum";
+import portalRoutes from "./routes/portals";
+
+const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+app.use("*", tenantMiddleware);
+app.use("*", authMiddleware);
+
+// health
+app.get("/api/health", (c) => c.json({ ok: true, env: c.env.ENVIRONMENT }));
+
+// routes
+app.route("/api/auth", authRoutes);
+app.route("/api/school", schoolRoutes);
+app.route("/api/students", studentRoutes);
+app.route("/api/guardians", guardianRoutes);
+app.route("/api/attendance", attendanceRoutes);
+app.route("/api/fees", feeRoutes);
+app.route("/api/payments", paymentRoutes);
+app.route("/api/platform", platformRoutes);
+app.route("/api/admissions", admissionRoutes);
+app.route("/api/curriculum", curriculumRoutes);
+app.route("/api/portal", portalRoutes);
+
+// 404 for api
+app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+
+// static assets fallback
+app.get("*", async (c) => {
+  // @ts-ignore
+  const assets = c.env.ASSETS;
+  if (assets) {
+    const res = await assets.fetch(c.req.raw);
+    if (res.status !== 404) return res;
+  }
+  return c.text("AIDOMEX API running. Frontend not built.", 200);
+});
+
+// Queue consumer
+export default {
+  fetch: app.fetch,
+  async queue(batch: MessageBatch<any>, env: Env) {
+    for (const msg of batch.messages) {
+      const body = msg.body;
+      console.log("notification", JSON.stringify(body));
+      // TODO: dispatch email/SMS via providers
+      msg.ack();
+    }
+  },
+};

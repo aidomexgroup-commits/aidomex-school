@@ -1,0 +1,90 @@
+import { Hono } from "hono";
+import type { Env, AppVariables } from "../types";
+import { all, first, run, newId } from "../lib/db";
+import { audit } from "../lib/audit";
+import { z } from "zod";
+import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+
+const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+app.use("*", async (c, next) => {
+  const r = requireAuth(c); if (r) return r;
+  const t = requireTenant(c); if (t) return t;
+  await next();
+});
+
+app.get("/", async (c) => {
+  const t = c.get("tenant")!;
+  const q = c.req.query("q");
+  const classId = c.req.query("classId");
+  let sql = "SELECT * FROM students WHERE tenant_id = ?";
+  const params: any[] = [t.tenantId];
+  if (classId) { sql += " AND class_id = ?"; params.push(classId); }
+  if (q) { sql += " AND (first_name LIKE ? OR last_name LIKE ? OR admission_no LIKE ?)"; const like = `%${q}%`; params.push(like, like, like); }
+  sql += " ORDER BY last_name, first_name LIMIT 200";
+  const rows = await all(c.env.DB, sql, params);
+  return c.json({ students: rows });
+});
+
+app.get("/:id", async (c) => {
+  const t = c.get("tenant")!;
+  const row = await first(c.env.DB, "SELECT * FROM students WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const guardians = await all(c.env.DB, "SELECT * FROM guardians WHERE tenant_id = ? AND student_id = ?", [t.tenantId, c.req.param("id")]);
+  return c.json({ student: row, guardians });
+});
+
+const createSchema = z.object({
+  firstName: z.string().min(1),
+  lastName: z.string().min(1),
+  admissionNo: z.string().optional(),
+  dateOfBirth: z.string().optional(),
+  gender: z.string().optional(),
+  classId: z.string().optional(),
+});
+
+app.post("/", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin","teacher")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
+  const d = parsed.data;
+  const id = newId("stu");
+  await run(c.env.DB, "INSERT INTO students (id, tenant_id, admission_no, first_name, last_name, date_of_birth, gender, class_id) VALUES (?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, d.admissionNo || null, d.firstName, d.lastName, d.dateOfBirth || null, d.gender || null, d.classId || null]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "student.created", targetType: "student", targetId: id });
+  return c.json({ id }, 201);
+});
+
+app.put("/:id", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin","teacher")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const id = c.req.param("id");
+  const existing = await first(c.env.DB, "SELECT id FROM students WHERE tenant_id=? AND id=?", [t.tenantId, id]);
+  if (!existing) return c.json({ error: "not found" }, 404);
+  const fields: string[] = [];
+  const vals: any[] = [];
+  if (body?.firstName) { fields.push("first_name=?"); vals.push(body.firstName); }
+  if (body?.lastName) { fields.push("last_name=?"); vals.push(body.lastName); }
+  if (body?.classId !== undefined) { fields.push("class_id=?"); vals.push(body.classId || null); }
+  if (body?.status) { fields.push("status=?"); vals.push(body.status); }
+  if (fields.length) {
+    vals.push(t.tenantId, id);
+    await run(c.env.DB, `UPDATE students SET ${fields.join(",")} WHERE tenant_id=? AND id=?`, vals);
+  }
+  return c.json({ ok: true });
+});
+
+app.delete("/:id", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  await run(c.env.DB, "DELETE FROM students WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "student.deleted", targetType: "student", targetId: c.req.param("id") });
+  return c.json({ ok: true });
+});
+
+export default app;
