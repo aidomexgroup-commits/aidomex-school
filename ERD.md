@@ -1,4 +1,4 @@
-# AIDOMEX — Entity Relationship Summary (Phase 1–6)
+# BIG SCHOOLS — Entity Relationship Summary (Phase 1–6)
 
 ## Core multi-tenancy
 - `tenants` 1—* `memberships` *—1 `platform_users`
@@ -52,6 +52,14 @@
 
 ## Communication
 - `announcements`, `messages`
+
+## Workforce & onboarding
+- `role_categories` 1—* `role_catalog` 1—* `role_catalog_permissions`
+- `permission_catalog`, `tenant_role_settings`, `custom_roles`
+- `org_units` (tenant, campus, self-parent hierarchy)
+- `staff` 1—* `staff_role_assignments`, `staff_qualifications`, `staff_emergency_contacts`, `staff_documents`, `staff_transfers`, `staff_invitations`
+- `onboarding_approvals` (tenant, subject_type/subject_id, stage, status)
+- `school_onboarding` (tenant PK, JSON sections, readiness, status)
 
 ## Platform
 - `platform_plans`, `subscriptions`, `audit_logs`, `role_permissions`

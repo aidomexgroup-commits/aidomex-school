@@ -3,6 +3,9 @@ import { useAuth } from "./auth/AuthContext";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import RegisterSchool from "./pages/RegisterSchool";
+import OnboardingWizard from "./pages/OnboardingWizard";
+import Workforce from "./pages/Workforce";
+import AcceptInvitation from "./pages/AcceptInvitation";
 import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
 import Attendance from "./pages/Attendance";
@@ -36,6 +39,7 @@ export default function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<RegisterSchool />} />
+      <Route path="/accept-invitation" element={<AcceptInvitation />} />
       <Route element={<PrivateRoute><AppShell /></PrivateRoute>}>
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/students" element={<Students />} />
@@ -44,6 +48,8 @@ export default function App() {
         <Route path="/payments" element={<Payments />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/org" element={<Org />} />
+        <Route path="/onboarding" element={<OnboardingWizard />} />
+        <Route path="/workforce" element={<Workforce />} />
         <Route path="/academics" element={<Academics />} />
         <Route path="/operations" element={<Operations />} />
         <Route path="/finance" element={<Finance />} />

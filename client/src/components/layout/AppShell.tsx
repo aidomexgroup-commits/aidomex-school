@@ -21,6 +21,8 @@ const navItems = [
   { to: "/settings", label: "Settings", icon: "⚙" },
   { to: "/mfa", label: "MFA", icon: "#" },
   { to: "/org", label: "Org & Setup", icon: "▢" },
+  { to: "/onboarding", label: "School Onboarding", icon: "◇" },
+  { to: "/workforce", label: "People & Roles", icon: "◍" },
 ];
 
 export default function AppShell() {

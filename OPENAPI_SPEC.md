@@ -1,10 +1,11 @@
-# AIDOMEX — API Endpoint Summary
+# BIG SCHOOLS — API Endpoint Summary
 
 Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev) / host (prod).
 
 ## Auth
 - POST /auth/register-school
 - POST /auth/login
+- POST /auth/accept-invitation (public; token + password)
 - GET /auth/me
 
 ## School
@@ -53,6 +54,22 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - /grading/assessments, /grading/results, /grading/approvals
 - /grading/report-cards, /grading/report-cards/:id/data, /grading/report-cards/:id/status
 - /grading/progression, /grading/exams
+
+## Institutional onboarding
+- GET/PUT /onboarding/school (`section`, `data` or `sections`, `currentSection`)
+- POST /onboarding/school/submit, POST /onboarding/school/activate
+- GET /onboarding/steps
+
+## Workforce
+- GET /workforce/catalogue, GET/POST /workforce/roles, PUT /workforce/roles/:code
+- GET/POST/PUT/DELETE /workforce/org-units
+- GET/POST /workforce/staff, GET/PUT /workforce/staff/:id
+- POST/DELETE /workforce/staff/:id/roles[/:assignmentId], POST /workforce/staff/:id/qualifications
+- POST /workforce/staff/:id/documents, GET /workforce/documents/:id, POST /workforce/documents/:id/verify
+- GET /workforce/approvals, POST /workforce/approvals/:id
+- GET/POST /workforce/invitations, POST /workforce/invitations/:id/revoke
+- POST /workforce/import, POST /workforce/staff/:id/transfer, POST /workforce/staff/:id/exit
+- GET /workforce/dashboard
 
 ## Analytics
 - GET /analytics/summary

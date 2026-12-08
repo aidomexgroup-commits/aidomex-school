@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { hashPassword, verifyPassword, signToken } from "../lib/auth";
+import { hashToken } from "../lib/workforce";
+import { roleMembershipRole } from "../lib/permissions";
 import { z } from "zod";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -84,6 +86,60 @@ app.post("/login", async (c) => {
     platformAdmin: !!user.is_platform_admin, tenantId: tenantSlugFinal,
   }, "7d");
   return c.json({ user: { id: user.id, email: user.email, name: user.full_name, platformAdmin: !!user.is_platform_admin }, tenantSlug: tenantSlugFinal, token });
+});
+
+const acceptInvitationSchema = z.object({
+  token: z.string().min(16),
+  password: z.string().min(8),
+  fullName: z.string().min(2).max(120).optional(),
+});
+
+// Public: invitation acceptance. The raw token is only ever known to the invitee.
+app.post("/accept-invitation", async (c) => {
+  const parsed = acceptInvitationSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
+  const { token, password, fullName } = parsed.data;
+  const tokenHash = await hashToken(token);
+  const invite = await first<any>(c.env.DB, "SELECT * FROM staff_invitations WHERE token_hash = ?", [tokenHash]);
+  if (!invite) return c.json({ error: "invalid invitation" }, 404);
+  if (invite.status !== "pending") return c.json({ error: "invitation is no longer valid" }, 409);
+  if (new Date(invite.expires_at).getTime() < Date.now()) {
+    await run(c.env.DB, "UPDATE staff_invitations SET status='expired' WHERE id=?", [invite.id]);
+    return c.json({ error: "invitation has expired" }, 410);
+  }
+  const tenant = await first<any>(c.env.DB, "SELECT id, slug, name FROM tenants WHERE id = ?", [invite.tenant_id]);
+  if (!tenant) return c.json({ error: "school not found" }, 404);
+
+  let user = await first<any>(c.env.DB, "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE email = ?", [invite.email.toLowerCase()]);
+  if (!user) {
+    const userId = newId("usr");
+    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)",
+      [userId, invite.email.toLowerCase(), await hashPassword(password), fullName || invite.email.split("@")[0]]);
+    user = { id: userId, email: invite.email.toLowerCase(), full_name: fullName || invite.email.split("@")[0] };
+  } else {
+    const ok = await verifyPassword(password, (await first<any>(c.env.DB, "SELECT password_hash FROM platform_users WHERE id = ?", [user.id]))?.password_hash || "");
+    if (!ok) return c.json({ error: "an account with this email already exists; sign in with its password" }, 409);
+  }
+
+  const membershipRole = invite.role_code
+    ? await roleMembershipRole(c.env.DB, invite.tenant_id, invite.role_code)
+    : "staff";
+  const membership = await first<any>(c.env.DB, "SELECT id FROM memberships WHERE tenant_id=? AND user_id=?", [invite.tenant_id, user.id]);
+  if (membership) await run(c.env.DB, "UPDATE memberships SET role=?, status='active' WHERE id=?", [membershipRole, membership.id]);
+  else await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), invite.tenant_id, user.id, membershipRole, "active"]);
+
+  if (invite.staff_id) {
+    await run(c.env.DB, "UPDATE staff SET user_id=?, status='active', onboarding_status='active' WHERE tenant_id=? AND id=?", [user.id, invite.tenant_id, invite.staff_id]);
+  }
+  await run(c.env.DB, "UPDATE staff_invitations SET status='accepted', accepted_at=? WHERE id=?", [new Date().toISOString(), invite.id]);
+  await run(c.env.DB, "INSERT INTO audit_logs (id, tenant_id, actor_user_id, action, target_type, target_id) VALUES (?,?,?,?,?,?)",
+    [newId("aud"), invite.tenant_id, user.id, "staff.invitation_accepted", "staff_invitation", invite.id]);
+
+  const jwt = await signToken(c.env, {
+    sub: user.id, email: user.email, name: user.full_name,
+    platformAdmin: false, tenantId: tenant.slug,
+  }, "7d");
+  return c.json({ token: jwt, user: { id: user.id, email: user.email, name: user.full_name }, tenant }, 200);
 });
 
 app.get("/me", async (c) => {

@@ -4,6 +4,7 @@ import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { getScopeEnvelope } from "../lib/permissions";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -15,10 +16,19 @@ app.use("*", async (c, next) => {
 
 app.get("/", async (c) => {
   const t = c.get("tenant")!;
+  const user = c.get("user")!;
+  const membership = c.get("membership")!;
   const q = c.req.query("q");
   const classId = c.req.query("classId");
   let sql = "SELECT * FROM students WHERE tenant_id = ?";
   const params: any[] = [t.tenantId];
+  // Teachers and other scoped roles only see learners in their assigned classes.
+  const scope = await getScopeEnvelope(c.env.DB, t.tenantId, user.id, membership.role);
+  if (!scope.tenantWide) {
+    if (!scope.classes.length) return c.json({ students: [] });
+    sql += ` AND class_id IN (${scope.classes.map(() => "?").join(",")})`;
+    params.push(...scope.classes);
+  }
   if (classId) { sql += " AND class_id = ?"; params.push(classId); }
   if (q) { sql += " AND (first_name LIKE ? OR last_name LIKE ? OR admission_no LIKE ?)"; const like = `%${q}%`; params.push(like, like, like); }
   sql += " ORDER BY last_name, first_name LIMIT 200";
@@ -28,8 +38,12 @@ app.get("/", async (c) => {
 
 app.get("/:id", async (c) => {
   const t = c.get("tenant")!;
-  const row = await first(c.env.DB, "SELECT * FROM students WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
+  const user = c.get("user")!;
+  const membership = c.get("membership")!;
+  const row = await first<any>(c.env.DB, "SELECT * FROM students WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
   if (!row) return c.json({ error: "not found" }, 404);
+  const scope = await getScopeEnvelope(c.env.DB, t.tenantId, user.id, membership.role);
+  if (!scope.tenantWide && !(row.class_id && scope.classes.includes(row.class_id))) return c.json({ error: "forbidden" }, 403);
   const guardians = await all(c.env.DB, "SELECT * FROM guardians WHERE tenant_id = ? AND student_id = ?", [t.tenantId, c.req.param("id")]);
   return c.json({ student: row, guardians });
 });

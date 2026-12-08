@@ -24,9 +24,20 @@ import analyticsRoutes from "./routes/analytics";
 import lmsRoutes from "./routes/lms";
 import gradingRoutes from "./routes/grading";
 import onboardingRoutes from "./routes/onboarding";
+import workforceRoutes from "./routes/workforce";
 import mfaRoutes from "./routes/mfa";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+// Baseline security headers for every response (API and SPA).
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
+  c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+});
 
 app.use("*", tenantMiddleware);
 app.use("*", authMiddleware);
@@ -56,6 +67,7 @@ app.route("/api/analytics", analyticsRoutes);
 app.route("/api/lms", lmsRoutes);
 app.route("/api/grading", gradingRoutes);
 app.route("/api/onboarding", onboardingRoutes);
+app.route("/api/workforce", workforceRoutes);
 app.route("/api/mfa", mfaRoutes);
 
 // 404 for api
@@ -69,7 +81,7 @@ app.get("*", async (c) => {
     const res = await assets.fetch(c.req.raw);
     if (res.status !== 404) return res;
   }
-  return c.text("AIDOMEX API running. Frontend not built.", 200);
+  return c.text("BIG SCHOOLS API running. Frontend not built.", 200);
 });
 
 // Queue consumer

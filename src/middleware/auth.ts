@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { Env, AppVariables, AuthUser, Membership } from "../types";
 import { verifyToken } from "../lib/auth";
 import { first } from "../lib/db";
+import { effectiveRoleCodes, hasAnyPermission } from "../lib/permissions";
 
 export async function hasPermission(db: D1Database, role: string, permission: string): Promise<boolean> {
   const row = await first(db, "SELECT 1 as ok FROM role_permissions WHERE role=? AND permission=?", [role, permission]);
@@ -16,8 +17,9 @@ export function requirePermission(...perms: string[]) {
     if (!user) return c.json({ error: "unauthorized" }, 401);
     if (user.isPlatformAdmin && !tenant) return null;
     if (!membership) return c.json({ error: "forbidden" }, 403);
+    const roles = await effectiveRoleCodes(c.env.DB, membership.tenantId, user.id, membership.role);
     for (const p of perms) {
-      if (await hasPermission(c.env.DB, membership.role, p)) return null;
+      if (await hasAnyPermission(c.env.DB, membership.tenantId, roles, p)) return null;
     }
     if (user.isPlatformAdmin) return null;
     return c.json({ error: "forbidden" }, 403);
@@ -55,6 +57,13 @@ export async function authMiddleware(c: Context<{ Bindings: Env; Variables: AppV
       c.set("membership", { tenantId: tenant.tenantId, role: m.role });
     } else {
       c.set("membership", null);
+      // Tenant-scoped access requires an active membership. This is the single
+      // choke point that prevents any authenticated user from reading another
+      // school's data by setting X-Tenant-Slug. The parent/student portal is the
+      // one exception: it authorises each record through guardian linkage.
+      if (!c.req.path.startsWith("/api/portal")) {
+        return c.json({ error: "forbidden: no active membership for this school" }, 403);
+      }
     }
   } else {
     c.set("membership", null);

@@ -188,14 +188,13 @@ app.post("/students/:id/status", async (c) => {
 // ---------- Student medical records (restricted) ----------
 app.get("/students/:id/medical", async (c) => {
   const t = c.get("tenant")!;
-  const r = await requirePermission("students.read")(c); if (r) return r;
-  // extra: only owner/admin/teacher with permission; nurse role not in enum yet but allowed via staff.write? keep simple
+  const r = await requirePermission("health.read", "students.sensitive")(c); if (r) return r;
   const rows = await all(c.env.DB, "SELECT * FROM student_medical_records WHERE tenant_id=? AND student_id=? ORDER BY created_at DESC", [t.tenantId, c.req.param("id")]);
   return c.json({ records: rows });
 });
 app.post("/students/:id/medical", async (c) => {
   const t = c.get("tenant")!;
-  const r = await requirePermission("students.write")(c); if (r) return r;
+  const r = await requirePermission("health.read", "students.sensitive")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   const id = newId("med");
   const user = c.get("user")!;

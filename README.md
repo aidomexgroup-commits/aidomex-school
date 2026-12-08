@@ -1,4 +1,4 @@
-# AIDOMEX — The Complete School Operating System
+# BIG SCHOOLS — The Complete School Operating System
 
 Multi-tenant school management platform (Cloudflare Workers backend + React frontend).
 
@@ -25,7 +25,14 @@ Password: ChangeMe123!
 ## Key endpoints
 - POST /api/auth/register-school
 - POST /api/auth/login
+- POST /api/auth/accept-invitation
 - GET  /api/auth/me
+- /api/onboarding/* (14-section school setup, save/resume, submit, activate)
+- /api/workforce/* (role catalogue, staff onboarding, documents, approvals, invitations, hierarchy, dashboard)
+
+## Onboarding & workforce
+See `ONBOARDING_IMPLEMENTATION.md` for the architecture and `BIG_SCHOOLS_PRODUCTION_CHECKLIST.md` for release gates.
+UI: `/onboarding` (school setup wizard), `/workforce` (people, roles, approvals), `/accept-invitation`.
 - /api/school/* (classes, subjects, campuses, academic-years, staff, branding)
 - /api/students/* (CRUD)
 - /api/attendance/* (mark, bulk)
