@@ -7,9 +7,15 @@ import Button from "../ui/Button";
 const navItems = [
   { to: "/dashboard", label: "Overview", icon: "⌂" },
   { to: "/students", label: "Students", icon: "◎" },
+  { to: "/academics", label: "Academics", icon: "▣" },
+  { to: "/operations", label: "Operations", icon: "◈" },
   { to: "/attendance", label: "Attendance", icon: "✓" },
   { to: "/fees", label: "Fees", icon: "¢" },
   { to: "/payments", label: "Payments", icon: "↔" },
+  { to: "/finance", label: "Finance & HR", icon: "$" },
+  { to: "/parent", label: "Parent Portal", icon: "P" },
+  { to: "/student", label: "Student Portal", icon: "S" },
+  { to: "/analytics", label: "Analytics", icon: "▨" },
   { to: "/settings", label: "Settings", icon: "⚙" },
   { to: "/org", label: "Org & Setup", icon: "▢" },
 ];

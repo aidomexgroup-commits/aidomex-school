@@ -11,6 +11,12 @@ import Payments from "./pages/Payments";
 import Settings from "./pages/Settings";
 import Platform from "./pages/Platform";
 import Org from "./pages/Org";
+import Academics from "./pages/Academics";
+import Operations from "./pages/Operations";
+import Finance from "./pages/Finance";
+import ParentPortal from "./pages/ParentPortal";
+import StudentPortal from "./pages/StudentPortal";
+import Analytics from "./pages/Analytics";
 import AppShell from "./components/layout/AppShell";
 
 function PrivateRoute({ children }: { children: React.ReactElement }) {
@@ -34,6 +40,12 @@ export default function App() {
         <Route path="/payments" element={<Payments />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/org" element={<Org />} />
+        <Route path="/academics" element={<Academics />} />
+        <Route path="/operations" element={<Operations />} />
+        <Route path="/finance" element={<Finance />} />
+        <Route path="/parent" element={<ParentPortal />} />
+        <Route path="/student" element={<StudentPortal />} />
+        <Route path="/analytics" element={<Analytics />} />
         <Route path="/platform" element={<Platform />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
