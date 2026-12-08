@@ -5,6 +5,7 @@ import Card from "../components/ui/Card";
 
 export default function ReportCard() {
   const { id } = useParams();
+  const print = () => { if (id) window.open(`/api/grading/report-cards/${id}/html`, "_blank"); };
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
 
@@ -22,6 +23,7 @@ export default function ReportCard() {
       <div className="text-center">
         <h1 className="text-2xl font-bold text-text">{rc?.first_name} {rc?.last_name}</h1>
         <p className="text-text-muted text-sm">{rc?.class_name} · {rc?.status}</p>
+        <button onClick={print} className="mt-2 px-3 py-1.5 rounded-lg bg-brand text-white text-sm">Print / Save as PDF</button>
       </div>
       <Card>
         <h2 className="font-semibold mb-2">Assessments</h2>
