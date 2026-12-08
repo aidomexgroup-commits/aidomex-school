@@ -19,6 +19,7 @@ const navItems = [
   { to: "/lms", label: "Learning", icon: "L" },
   { to: "/grading", label: "Grading", icon: "G" },
   { to: "/settings", label: "Settings", icon: "⚙" },
+  { to: "/mfa", label: "MFA", icon: "#" },
   { to: "/org", label: "Org & Setup", icon: "▢" },
 ];
 

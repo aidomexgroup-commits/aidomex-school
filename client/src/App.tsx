@@ -19,6 +19,8 @@ import StudentPortal from "./pages/StudentPortal";
 import Analytics from "./pages/Analytics";
 import LMS from "./pages/LMS";
 import Grading from "./pages/Grading";
+import ReportCard from "./pages/ReportCard";
+import MFA from "./pages/MFA";
 import AppShell from "./components/layout/AppShell";
 
 function PrivateRoute({ children }: { children: React.ReactElement }) {
@@ -50,6 +52,8 @@ export default function App() {
         <Route path="/analytics" element={<Analytics />} />
         <Route path="/lms" element={<LMS />} />
         <Route path="/grading" element={<Grading />} />
+        <Route path="/report-card/:id" element={<ReportCard />} />
+        <Route path="/mfa" element={<MFA />} />
         <Route path="/platform" element={<Platform />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

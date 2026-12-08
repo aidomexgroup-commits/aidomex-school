@@ -211,4 +211,17 @@ app.post("/exams/:id/entries", async (c) => {
   return c.json({ id }, 201);
 });
 
+// ---------- Report card data aggregation ----------
+app.get("/report-cards/:id/data", async (c) => {
+  const t = c.get("tenant")!;
+  const id = c.req.param("id");
+  const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, s.gender, cl.name as class_name FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
+  if (!rc) return c.json({ error: "not found" }, 404);
+  // assessments in term for student's class
+  const assessments = await all<any>(c.env.DB, "SELECT a.*, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND a.term_id=? ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id]);
+  const evidence = await all<any>(c.env.DB, "SELECT lce.*, co.description as outcome_description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=? ORDER BY lce.recorded_at DESC", [t.tenantId, rc.student_id]);
+  const attendance = await first<any>(c.env.DB, "SELECT COUNT(*) as total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) as present FROM attendance WHERE tenant_id=? AND student_id=?", [t.tenantId, rc.student_id]);
+  return c.json({ reportCard: rc, assessments, competencyEvidence: evidence, attendance });
+});
+
 export default app;

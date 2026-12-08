@@ -23,6 +23,7 @@ import communicationRoutes from "./routes/communication";
 import analyticsRoutes from "./routes/analytics";
 import lmsRoutes from "./routes/lms";
 import gradingRoutes from "./routes/grading";
+import mfaRoutes from "./routes/mfa";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -53,6 +54,7 @@ app.route("/api/comm", communicationRoutes);
 app.route("/api/analytics", analyticsRoutes);
 app.route("/api/lms", lmsRoutes);
 app.route("/api/grading", gradingRoutes);
+app.route("/api/mfa", mfaRoutes);
 
 // 404 for api
 app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
