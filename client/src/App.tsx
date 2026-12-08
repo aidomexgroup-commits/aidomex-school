@@ -17,6 +17,7 @@ import Finance from "./pages/Finance";
 import ParentPortal from "./pages/ParentPortal";
 import StudentPortal from "./pages/StudentPortal";
 import Analytics from "./pages/Analytics";
+import LMS from "./pages/LMS";
 import AppShell from "./components/layout/AppShell";
 
 function PrivateRoute({ children }: { children: React.ReactElement }) {
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/parent" element={<ParentPortal />} />
         <Route path="/student" element={<StudentPortal />} />
         <Route path="/analytics" element={<Analytics />} />
+        <Route path="/lms" element={<LMS />} />
         <Route path="/platform" element={<Platform />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
