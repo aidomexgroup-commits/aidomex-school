@@ -5,7 +5,7 @@ import Card from "../components/ui/Card";
 
 export default function ReportCard() {
   const { id } = useParams();
-  const print = () => { if (id) window.open(`/api/grading/report-cards/${id}/html`, "_blank"); };
+  const print = () => { if (id) window.open(`/api/grading/report-cards/${id}/pdf`, "_blank"); };
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
 
