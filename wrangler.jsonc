@@ -1,6 +1,8 @@
 {
   "name": "bigschools-production",
   "main": "src/index.ts",
+  // Keep the workers.dev hostname working alongside the custom domain.
+  "workers_dev": true,
   "compatibility_date": "2026-12-07",
   "observability": {
     "enabled": true,
@@ -11,6 +13,11 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
+  // Cloudflare manages the DNS record and certificate for these hostnames.
+  "routes": [
+    { "pattern": "bigschools.space", "custom_domain": true },
+    { "pattern": "www.bigschools.space", "custom_domain": true }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
