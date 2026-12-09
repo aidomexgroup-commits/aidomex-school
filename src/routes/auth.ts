@@ -6,6 +6,7 @@ import { hashToken } from "../lib/workforce";
 import { roleMembershipRole } from "../lib/permissions";
 import { audit } from "../lib/audit";
 import { sendOtpEmail, EmailDeliveryError, classifyDeliveryFailure } from "../lib/email";
+import { provisionSchoolEmail } from "../lib/school-email";
 import { createSession, revokeSession, SESSION_TTL_SECONDS } from "../lib/session";
 import {
   OTP_MAX_ATTEMPTS,
@@ -103,6 +104,15 @@ app.post("/register-school", async (c) => {
     await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), tenantId, userId, "owner", "active"]);
     // trial subscription on starter plan
     await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [newId("sub"), tenantId, "plan_starter", "trial"]);
+
+    // Centralized multi-tenant email identities for the new school. A failure
+    // here must not lose the registration: the school can re-run provisioning
+    // from the Communications screen.
+    try {
+      await provisionSchoolEmail(c.env, { tenantId, planId: "plan_starter" });
+    } catch (error: any) {
+      console.error("school email provisioning failed", { code: error?.code || "unknown" });
+    }
 
     await audit(c.env, {
       tenantId,
@@ -659,6 +669,15 @@ app.post("/school/register", async (c) => {
     "plan_starter",
     "trial",
   ]);
+
+  // Provision the school's departmental identities under the central domain.
+  // Provisioning is idempotent, so a retry from Communications is always safe.
+  try {
+    await provisionSchoolEmail(c.env, { tenantId, planId: "plan_starter" });
+  } catch (error: any) {
+    console.error("school email provisioning failed", { code: error?.code || "unknown" });
+  }
+
   await audit(c.env, {
     tenantId,
     actorUserId: user.id,

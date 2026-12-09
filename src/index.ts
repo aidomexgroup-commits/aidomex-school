@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
-import { sendInvitationEmail, sendWelcomeEmail } from "./lib/email";
+import { sendDepartmentEmail, sendInvitationEmail, sendWelcomeEmail } from "./lib/email";
+import { first } from "./lib/db";
+import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
 import authRoutes from "./routes/auth";
 import schoolRoutes from "./routes/schools";
@@ -27,6 +29,7 @@ import gradingRoutes from "./routes/grading";
 import onboardingRoutes from "./routes/onboarding";
 import workforceRoutes from "./routes/workforce";
 import mfaRoutes from "./routes/mfa";
+import schoolEmailRoutes from "./routes/school_email";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -70,6 +73,7 @@ app.route("/api/grading", gradingRoutes);
 app.route("/api/onboarding", onboardingRoutes);
 app.route("/api/workforce", workforceRoutes);
 app.route("/api/mfa", mfaRoutes);
+app.route("/api/school-email", schoolEmailRoutes);
 
 // 404 for api
 app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
@@ -110,6 +114,27 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
     case "welcome":
       await sendWelcomeEmail(env.EMAIL, body.email, body.name);
       return;
+    case "school_email_received": {
+      // A departmental mailbox received a message: tell the people responsible
+      // for that department (or the school's owners when nobody is assigned).
+      const address = await first<any>(
+        env.DB,
+        "SELECT address, display_name, department_id FROM school_email_addresses WHERE id = ? AND school_id = ?",
+        [body.addressId, body.tenantId],
+      );
+      if (!address || !address.department_id) return;
+      const recipients = await departmentNotifyEmails(env.DB, body.tenantId, address.department_id);
+      for (const recipient of recipients.slice(0, 5)) {
+        await sendDepartmentEmail(env.EMAIL, {
+          to: recipient,
+          from: { email: address.address, name: address.display_name || "BIG Schools" },
+          replyTo: address.address,
+          subject: `New message for ${address.address}`,
+          text: `A new message was received for ${address.address}.\n\nFrom: ${body.from || "unknown"}\nSubject: ${body.subject || "(no subject)"}\n\nOpen Communications in your school dashboard to read and reply.`,
+        });
+      }
+      return;
+    }
     default:
       // Notification types without an email channel are acknowledged as-is.
       return;
@@ -119,6 +144,23 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
 // Queue consumer
 export default {
   fetch: app.fetch,
+  /**
+   * Cloudflare Email Routing handler for the central domain catch-all. One
+   * handler serves every school, so no per-school routing rule or DNS record is
+   * created. Unknown identities are rejected at SMTP time.
+   */
+  async email(message: ForwardableEmailMessage, env: Env) {
+    try {
+      await handleInboundEmail(message, env);
+    } catch (error: any) {
+      console.error("inbound email handling failed", { reason: error?.code || error?.message || "unknown" });
+      try {
+        message.setReject("Temporary failure, please retry");
+      } catch {
+        /* ignore */
+      }
+    }
+  },
   async queue(batch: MessageBatch<any>, env: Env) {
     for (const msg of batch.messages) {
       const body: any = msg.body || {};

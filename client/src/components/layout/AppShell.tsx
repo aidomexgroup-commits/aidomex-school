@@ -18,6 +18,7 @@ const navItems = [
   { to: "/analytics", label: "Analytics", icon: "▨" },
   { to: "/lms", label: "Learning", icon: "L" },
   { to: "/grading", label: "Grading", icon: "G" },
+  { to: "/communications", label: "Communications", icon: "✉" },
   { to: "/settings", label: "Settings", icon: "⚙" },
   { to: "/mfa", label: "MFA", icon: "#" },
   { to: "/org", label: "Org & Setup", icon: "▢" },

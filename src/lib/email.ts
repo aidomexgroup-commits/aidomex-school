@@ -167,6 +167,51 @@ export async function sendOtpEmail(
   });
 }
 
+/** Strips header-breaking characters so user input can never inject headers. */
+export function sanitizeHeader(value: string, max = 300): string {
+  return (value || "").replace(/[\r\n\t]+/g, " ").slice(0, max);
+}
+
+/**
+ * Sends a message from a school's departmental identity (for example
+ * admissions.cleverbrains@bigschools.space) with an optional Reply-To and
+ * explicit threading headers.
+ */
+export async function sendDepartmentEmail(
+  email: SendEmail,
+  opts: {
+    to: string;
+    from: { email: string; name: string };
+    replyTo?: string | null;
+    subject: string;
+    text: string;
+    html?: string | null;
+    headers?: Record<string, string>;
+  },
+): Promise<EmailResult> {
+  const subject = sanitizeHeader(opts.subject, 200) || "Message from BIG Schools";
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(opts.headers || {})) {
+    if (/^[A-Za-z-]+$/.test(key)) headers[key] = sanitizeHeader(value, 1000);
+  }
+  return deliver(email, {
+    to: opts.to,
+    from: opts.from,
+    replyTo: opts.replyTo ? { email: opts.replyTo, name: opts.from.name } : undefined,
+    subject,
+    text: opts.text,
+    html: opts.html || layout({
+      heading: subject,
+      preheader: subject,
+      bodyHtml: opts.text
+        .split(/\n{2,}/)
+        .map((p) => `<p style="margin:0 0 12px 0;">${escapeHtml(p)}</p>`)
+        .join("\n"),
+    }),
+    headers,
+  });
+}
+
 /** Delivers a staff invitation with the one-time acceptance link. */
 export async function sendInvitationEmail(
   email: SendEmail,
