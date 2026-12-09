@@ -16,9 +16,9 @@ type Ctx = {
   tenantSlug: string | null;
   loading: boolean;
   login: (email: string, password: string, tenantSlug?: string) => Promise<void>;
-  registerSchool: (data: any) => Promise<void>;
+  createSchool: (data: { schoolName: string; adminName?: string; roleCode?: string }) => Promise<void>;
   requestEmailCode: (email: string, tenantSlug?: string) => Promise<{ resendAfterSeconds: number }>;
-  verifyEmailCode: (email: string, code: string, tenantSlug?: string) => Promise<OtpResult>;
+  verifyEmailCode: (email: string, code: string, tenantSlug?: string, fullName?: string) => Promise<OtpResult>;
   applyInvitation: (inviteToken: string) => Promise<void>;
   logout: () => Promise<void>;
   setTenant: (slug: string | null) => void;
@@ -55,8 +55,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     applySession(d.token, d.user, d.tenantSlug ?? null);
   };
 
-  const registerSchool = async (data: any) => {
-    const d = await api("/auth/register-school", { method: "POST", body: JSON.stringify(data) });
+  // School creation requires a verified session: the caller has already
+  // completed the email-code step, which on its own grants no school or role.
+  const createSchool = async (data: { schoolName: string; adminName?: string; roleCode?: string }) => {
+    const d = await api("/auth/school/register", { method: "POST", body: JSON.stringify(data) });
     applySession(d.token, d.user, d.tenant.slug);
     setTenantState(d.tenant);
   };
@@ -68,10 +70,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const verifyEmailCode = async (email: string, code: string, ts?: string): Promise<OtpResult> => {
+  const verifyEmailCode = async (email: string, code: string, ts?: string, fullName?: string): Promise<OtpResult> => {
     const d = await api("/auth/otp/verify", {
       method: "POST",
-      body: JSON.stringify({ email, code, tenantSlug: ts || undefined }),
+      body: JSON.stringify({ email, code, tenantSlug: ts || undefined, fullName: fullName || undefined }),
     });
     applySession(d.token, d.user, d.tenantSlug ?? null);
     if (d.membership) setTenantState({ id: d.membership.tenantId, slug: d.membership.slug, name: d.membership.name });
@@ -98,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setTenant = (s: string | null) => { setTenantSlug(s); setTenantSlugState(s); };
 
   return (
-    <AuthContext.Provider value={{ user, tenant, tenantSlug, loading, login, registerSchool, requestEmailCode, verifyEmailCode, applyInvitation, logout, setTenant }}>
+    <AuthContext.Provider value={{ user, tenant, tenantSlug, loading, login, createSchool, requestEmailCode, verifyEmailCode, applyInvitation, logout, setTenant }}>
       {children}
     </AuthContext.Provider>
   );

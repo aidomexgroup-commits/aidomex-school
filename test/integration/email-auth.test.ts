@@ -300,12 +300,16 @@ describe("passwordless email authentication", () => {
     const mailbox = new Mailbox();
 
     const ownerEmail = uniqueEmail("owner");
-    const register = await call(mailbox, "POST", "/api/auth/register-school", {
-      schoolName: `Invite School ${ownerEmail}`,
-      adminName: "Owner",
-      email: ownerEmail,
-      password: "Pass12345!",
-    });
+    const ownerSignIn = await signIn(mailbox, ownerEmail);
+    const ownerSession = (await ownerSignIn.res.json()) as any;
+
+    const register = await call(
+      mailbox,
+      "POST",
+      "/api/auth/school/register",
+      { schoolName: `Invite School ${ownerEmail}` },
+      { token: ownerSession.token },
+    );
     expect(register.status).toBe(201);
     const owner = (await register.json()) as any;
 
@@ -401,7 +405,7 @@ describe("passwordless email authentication", () => {
     expect(duplicate.status).toBe(409);
   });
 
-  it("keeps password sign-in working for existing accounts", async () => {
+  it("provisions a legacy registration but issues no session until sign-in", async () => {
     const mailbox = new Mailbox();
     const email = uniqueEmail("legacy");
     const register = await call(mailbox, "POST", "/api/auth/register-school", {
@@ -410,7 +414,10 @@ describe("passwordless email authentication", () => {
       email,
       password: "Pass12345!",
     });
-    expect(register.status).toBe(201);
+    expect(register.status).toBe(202);
+    expect(register.headers.get("deprecation")).toBe("true");
+    const registerBody = (await register.json()) as any;
+    expect(registerBody.token).toBeUndefined();
 
     const login = await call(mailbox, "POST", "/api/auth/login", { email, password: "Pass12345!" });
     expect(login.status).toBe(200);
@@ -418,5 +425,83 @@ describe("passwordless email authentication", () => {
     const me = await call(mailbox, "GET", "/api/auth/me", undefined, { token: data.token });
     expect(me.status).toBe(200);
     expect(((await me.json()) as any).user.email).toBe(email);
+  });
+
+  it("answers legacy registration identically for new and existing addresses", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("enum");
+    const payload = {
+      schoolName: `Enumeration School ${email}`,
+      adminName: "Owner",
+      email,
+      password: "Pass12345!",
+    };
+
+    const fresh = await call(mailbox, "POST", "/api/auth/register-school", payload);
+    const existing = await call(mailbox, "POST", "/api/auth/register-school", payload);
+
+    expect(fresh.status).toBe(202);
+    expect(existing.status).toBe(202);
+    expect(await fresh.json()).toEqual(await existing.json());
+
+    const tenants = await env.DB.prepare("SELECT COUNT(*) AS n FROM tenants WHERE name = ?")
+      .bind(payload.schoolName)
+      .first<any>();
+    expect(tenants.n).toBe(1);
+  });
+
+  it("refuses to found a school with a role that must be invited", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("teacher-founder");
+    const { res } = await signIn(mailbox, email);
+    const session = (await res.json()) as any;
+
+    const attempt = await call(
+      mailbox,
+      "POST",
+      "/api/auth/school/register",
+      { schoolName: `Teacher Founded ${Date.now()}`, roleCode: "teacher" },
+      { token: session.token },
+    );
+    expect(attempt.status).toBe(403);
+    expect(((await attempt.json()) as any).code).toBe("invitation_required");
+
+    const memberships = await env.DB.prepare("SELECT COUNT(*) AS n FROM memberships WHERE user_id = ?")
+      .bind(session.user.id)
+      .first<any>();
+    expect(memberships.n).toBe(0);
+  });
+
+  it("records the founding member's leadership role as staff", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("head");
+    const { res } = await signIn(mailbox, email);
+    const session = (await res.json()) as any;
+
+    const created = await call(
+      mailbox,
+      "POST",
+      "/api/auth/school/register",
+      { schoolName: `Headed School ${Date.now()}`, roleCode: "head_teacher" },
+      { token: session.token },
+    );
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as any;
+    expect(body.role.code).toBe("head_teacher");
+    expect(body.role.membershipRole).toBe("admin");
+
+    const membership = await env.DB.prepare(
+      "SELECT role, status FROM memberships WHERE tenant_id = ? AND user_id = ?",
+    )
+      .bind(body.tenant.id, session.user.id)
+      .first<any>();
+    expect(membership).toEqual({ role: "admin", status: "active" });
+
+    const assignment = await env.DB.prepare(
+      "SELECT role_code FROM staff_role_assignments WHERE tenant_id = ?",
+    )
+      .bind(body.tenant.id)
+      .first<any>();
+    expect(assignment.role_code).toBe("head_teacher");
   });
 });

@@ -60,31 +60,69 @@ const registerSchema = z.object({
   password: z.string().min(8),
 });
 
+/**
+ * Deprecated. Superseded by POST /api/auth/otp/request followed by
+ * POST /api/auth/school/register.
+ *
+ * The endpoint still provisions the school and account for a new address so
+ * existing integrations keep working, but it never issues a session and it
+ * answers identically whether or not the address is already registered, so it
+ * can no longer be used to enumerate accounts. The owner signs in afterwards
+ * with an email code (or password).
+ */
 app.post("/register-school", async (c) => {
+  c.header("Deprecation", "true");
+  c.header("Link", '</api/auth/otp/request>; rel="successor-version"');
+  c.header("Cache-Control", "no-store");
+
+  const ipHash = await hashIdentifier(otpSecret(c.env), "ip", clientIp(c.req.raw));
+  const limit = await rateLimit(c.env.DB, `register:ip:${ipHash}`, 10, 60 * 60 * 1000);
+  if (!limit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", ipHash });
+    return retryAfter(c, limit.retryAfterSeconds, "too many attempts");
+  }
+
   const body = await c.req.json().catch(() => null);
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
-  const { schoolName, adminName, email, password } = parsed.data;
+  const { schoolName, adminName, password } = parsed.data;
+  const email = normalizeEmail(parsed.data.email);
 
-  const existing = await first(c.env.DB, "SELECT id FROM platform_users WHERE email = ?", [email]);
-  if (existing) return c.json({ error: "email already registered" }, 409);
+  const existing = await first(c.env.DB, "SELECT id FROM platform_users WHERE lower(email) = ?", [email]);
+  if (!existing) {
+    const base = normalizeSlug(schoolName);
+    if (isReserved(base)) return c.json({ error: "school name reserved" }, 400);
+    const slug = await uniqueSlugDb(c.env.DB, base);
 
-  const base = normalizeSlug(schoolName);
-  if (isReserved(base)) return c.json({ error: "school name reserved" }, 400);
-  const slug = await uniqueSlugDb(c.env.DB, base);
+    const tenantId = newId("ten");
+    const userId = newId("usr");
+    const pw = await hashPassword(password);
 
-  const tenantId = newId("ten");
-  const userId = newId("usr");
-  const pw = await hashPassword(password);
+    await run(c.env.DB, "INSERT INTO tenants (id, slug, name, status) VALUES (?,?,?,?)", [tenantId, slug, schoolName, "trial"]);
+    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)", [userId, email, pw, adminName]);
+    await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), tenantId, userId, "owner", "active"]);
+    // trial subscription on starter plan
+    await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [newId("sub"), tenantId, "plan_starter", "trial"]);
 
-  await run(c.env.DB, "INSERT INTO tenants (id, slug, name, status) VALUES (?,?,?,?)", [tenantId, slug, schoolName, "trial"]);
-  await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)", [userId, email, pw, adminName]);
-  await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), tenantId, userId, "owner", "active"]);
-  // trial subscription on starter plan
-  await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [newId("sub"), tenantId, "plan_starter", "trial"]);
+    await audit(c.env, {
+      tenantId,
+      actorUserId: userId,
+      action: "school.registered",
+      targetType: "tenant",
+      targetId: tenantId,
+      metadata: { method: "legacy_password_registration" },
+    });
+    await recordAuthEvent(c.env.DB, { event: "school_provisioned", userId, ipHash });
+  }
 
-  const token = await signToken(c.env, { sub: userId, email, name: adminName, platformAdmin: false, tenantId: slug }, "7d");
-  return c.json({ tenant: { id: tenantId, slug, name: schoolName }, user: { id: userId, email, name: adminName }, token, url: `https://${slug}.aidomex.com` }, 201);
+  return c.json(
+    {
+      ok: true,
+      status: "sign_in_required",
+      message: "Sign in with an email code or your password to continue.",
+    },
+    202,
+  );
 });
 
 const loginSchema = z.object({
@@ -526,17 +564,36 @@ app.post("/school/register", async (c) => {
     .object({
       schoolName: z.string().min(2).max(120),
       adminName: z.string().min(2).max(120).optional(),
+      // Catalogue role of the founding member. Only leadership roles may create
+      // a school; every other role joins an existing school by invitation.
+      roleCode: z.string().min(2).max(64).optional(),
     })
     .safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
-  const { schoolName } = parsed.data;
+  const { schoolName, roleCode = "proprietor" } = parsed.data;
+
+  const roleRow = await first<any>(
+    c.env.DB,
+    "SELECT code, name, membership_role, category_code FROM role_catalog WHERE code = ?",
+    [roleCode],
+  );
+  if (!roleRow) return c.json({ error: "unknown role" }, 400);
+  if (roleRow.membership_role !== "owner" && roleRow.membership_role !== "admin") {
+    return c.json(
+      {
+        error: "this role joins an existing school through an invitation",
+        code: "invitation_required",
+      },
+      403,
+    );
+  }
 
   const owns = await first<any>(
     c.env.DB,
-    "SELECT m.id FROM memberships m WHERE m.user_id = ? AND m.role = 'owner' AND m.status = 'active' LIMIT 1",
+    "SELECT m.id FROM memberships m WHERE m.user_id = ? AND m.role IN ('owner','admin') AND m.status = 'active' LIMIT 1",
     [user.id],
   );
-  if (owns) return c.json({ error: "this account already owns a school" }, 409);
+  if (owns) return c.json({ error: "this account already administers a school" }, 409);
 
   const base = normalizeSlug(schoolName);
   if (isReserved(base)) return c.json({ error: "school name reserved" }, 400);
@@ -548,9 +605,24 @@ app.post("/school/register", async (c) => {
     newId("mem"),
     tenantId,
     user.id,
-    "owner",
+    roleRow.membership_role,
     "active",
   ]);
+
+  // The founding member is also recorded as staff so onboarding, role-scope and
+  // permission checks treat them like any other catalogued role holder.
+  const staffId = newId("stf");
+  await run(
+    c.env.DB,
+    `INSERT INTO staff (id, tenant_id, full_name, role, email, category_code, status, onboarding_status, onboarding_pct)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [staffId, tenantId, user.fullName || user.email, roleCode, user.email, roleRow.category_code || "administration", "active", "active", 100],
+  );
+  await run(
+    c.env.DB,
+    "INSERT INTO staff_role_assignments (id, tenant_id, staff_id, role_code, scope_type, assigned_by) VALUES (?,?,?,?,?,?)",
+    [newId("sra"), tenantId, staffId, roleCode, "tenant", user.id],
+  );
   await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [
     newId("sub"),
     tenantId,
@@ -563,7 +635,7 @@ app.post("/school/register", async (c) => {
     action: "school.registered",
     targetType: "tenant",
     targetId: tenantId,
-    metadata: { method: "email_otp" },
+    metadata: { method: "email_otp", role: roleCode },
   });
 
   const previousSid = c.get("sessionId");
@@ -579,6 +651,11 @@ app.post("/school/register", async (c) => {
     {
       tenant: { id: tenantId, slug, name: schoolName },
       user: { id: user.id, email: user.email, name: user.fullName },
+      role: {
+        code: roleCode,
+        membershipRole: roleRow.membership_role,
+        name: roleRow.name || roleCode,
+      },
       token: session.token,
       expiresAt: session.expiresAt,
       url: `https://${slug}.aidomex.com`,

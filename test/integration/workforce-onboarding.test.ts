@@ -1,18 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { SELF } from "cloudflare:test";
+import { registerSchool, type TestSession } from "./support";
 
-type Session = { token: string; slug: string; email: string };
+type Session = TestSession;
 
-async function register(label: string): Promise<Session> {
-  const email = `wf-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.com`;
-  const res = await SELF.fetch("http://localhost/api/auth/register-school", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ schoolName: `Workforce ${label} ${email}`, adminName: "Admin", email, password: "Pass12345!" }),
-  });
-  const json = (await res.json()) as any;
-  expect(res.status).toBe(201);
-  return { token: json.token, slug: json.tenant.slug, email };
+function register(label: string): Promise<Session> {
+  return registerSchool(`wf-${label}`);
 }
 
 async function req(s: Session, path: string, method = "GET", body?: any) {
