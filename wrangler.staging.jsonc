@@ -1,0 +1,43 @@
+{
+  // Isolated staging deployment. Production (`wrangler.jsonc`) is untouched:
+  // this Worker has its own D1 database, R2 bucket and notification queue.
+  "name": "bigschools-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  "assets": {
+    "directory": "./client/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aidomex-staging-db",
+      "database_id": "5616727f-46de-4370-a1cd-223d66be9d3a",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "aidomex-staging-files" }
+  ],
+  "send_email": [
+    { "name": "EMAIL" }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "NOTIFICATIONS", "queue": "aidomex-staging-notifications" }
+    ],
+    "consumers": [
+      { "queue": "aidomex-staging-notifications", "max_batch_size": 10, "max_batch_timeout": 5 }
+    ]
+  },
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "JWT_ISSUER": "bigschools",
+    "APP_URL": "https://bigschools-staging.aidomex.workers.dev"
+  }
+}
