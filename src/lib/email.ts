@@ -1,0 +1,185 @@
+// Transactional email helpers built on the Cloudflare Email Sending binding.
+// The sender domain (bigschools.space) must stay onboarded to Email Sending.
+//
+// Nothing in this module logs message content, codes or links.
+
+export const EMAIL_FROM = "welcome@bigschools.space";
+export const EMAIL_FROM_NO_REPLY = "no-reply@bigschools.space";
+export const EMAIL_FROM_NAME = "BIG Schools";
+
+const BRAND = "#0f4c3a";
+const INK = "#1f2937";
+const MUTED = "#6b7280";
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Delivery failure that is safe to surface to callers without leaking content. */
+export class EmailDeliveryError extends Error {
+  code: string;
+  constructor(code: string, message?: string) {
+    super(message || code);
+    this.name = "EmailDeliveryError";
+    this.code = code;
+  }
+}
+
+type EmailResult = { messageId: string };
+
+async function deliver(email: SendEmail | undefined, message: EmailMessageBuilder): Promise<EmailResult> {
+  if (!email || typeof email.send !== "function") {
+    throw new EmailDeliveryError("email_binding_unavailable");
+  }
+  try {
+    const result = await email.send(message);
+    return { messageId: result.messageId };
+  } catch (error: any) {
+    // Keep the provider code for diagnostics, never the message body.
+    throw new EmailDeliveryError(error?.code || "email_send_failed", error?.message);
+  }
+}
+
+function layout(opts: { heading: string; bodyHtml: string; preheader: string }): string {
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${INK};">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(opts.preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:32px 16px;">
+  <tr><td align="center">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;border:1px solid #e5e7eb;">
+      <tr><td style="padding:28px 32px 8px 32px;">
+        <div style="font-size:14px;font-weight:700;letter-spacing:0.16em;color:${BRAND};">BIG&nbsp;SCHOOLS</div>
+      </td></tr>
+      <tr><td style="padding:8px 32px 0 32px;">
+        <h1 style="margin:0;font-size:22px;line-height:30px;color:${INK};">${escapeHtml(opts.heading)}</h1>
+      </td></tr>
+      <tr><td style="padding:16px 32px 8px 32px;font-size:15px;line-height:24px;color:${INK};">
+        ${opts.bodyHtml}
+      </td></tr>
+      <tr><td style="padding:24px 32px 32px 32px;border-top:1px solid #eef0f3;font-size:12px;line-height:18px;color:${MUTED};">
+        BIG Schools — school management for African schools.<br>
+        This message was sent to you because an account action was requested for this address.
+        If that was not you, you can safely ignore it.
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body>
+</html>`;
+}
+
+function codeBlock(code: string): string {
+  return `<div style="margin:20px 0;padding:18px 20px;background:#f7f9f8;border:1px solid #dfe7e3;border-radius:10px;text-align:center;">
+  <div style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:${MUTED};margin-bottom:8px;">Your sign-in code</div>
+  <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;letter-spacing:10px;font-weight:700;color:${BRAND};">${escapeHtml(code)}</div>
+</div>`;
+}
+
+/**
+ * Sends the welcome email for a newly signed-up user.
+ * Throws the binding error (with a `.code`) when delivery is rejected.
+ */
+export async function sendWelcomeEmail(
+  email: SendEmail,
+  to: string,
+  name?: string,
+): Promise<EmailResult> {
+  const greeting = name ? `Hi ${name},` : "Hi,";
+  return deliver(email, {
+    to,
+    from: { email: EMAIL_FROM, name: EMAIL_FROM_NAME },
+    subject: "Welcome to BIG Schools",
+    html: layout({
+      heading: "Welcome to BIG Schools",
+      preheader: "Your school workspace is ready.",
+      bodyHtml: `<p style="margin:0 0 12px 0;">${escapeHtml(greeting)}</p>
+        <p style="margin:0 0 12px 0;">Thanks for signing up. You can now set up your school, invite your team and start managing admissions.</p>
+        <p style="margin:0;color:${MUTED};">If you did not create this account you can ignore this email.</p>`,
+    }),
+    text: `Welcome! ${greeting}\n\nThanks for signing up to BIG Schools.`,
+  });
+}
+
+/**
+ * Sends a one-time sign-in code. The code is short-lived, single use and is
+ * never logged by this module.
+ */
+export async function sendOtpEmail(
+  email: SendEmail,
+  opts: {
+    to: string;
+    code: string;
+    name?: string | null;
+    schoolName?: string | null;
+    expiresInMinutes?: number;
+  },
+): Promise<EmailResult> {
+  const minutes = opts.expiresInMinutes ?? 10;
+  const greeting = opts.name ? `Hi ${opts.name},` : "Hi,";
+  const context = opts.schoolName
+    ? `Sign in to <strong>${escapeHtml(opts.schoolName)}</strong> on BIG Schools.`
+    : "Use this code to sign in to BIG Schools.";
+
+  return deliver(email, {
+    to: opts.to,
+    from: { email: EMAIL_FROM_NO_REPLY, name: EMAIL_FROM_NAME },
+    subject: `Your BIG Schools sign-in code: ${opts.code}`,
+    html: layout({
+      heading: "Your sign-in code",
+      preheader: `Your code expires in ${minutes} minutes.`,
+      bodyHtml: `<p style="margin:0 0 12px 0;">${escapeHtml(greeting)}</p>
+        <p style="margin:0 0 4px 0;">${context}</p>
+        ${codeBlock(opts.code)}
+        <p style="margin:0 0 12px 0;">This code expires in ${minutes} minutes and can only be used once.</p>
+        <p style="margin:0;color:${MUTED};">If you did not request it, no action is needed — do not share this code with anyone.</p>`,
+    }),
+    text: `${greeting}\n\n${opts.schoolName ? `Sign in to ${opts.schoolName} on BIG Schools.` : "Use this code to sign in to BIG Schools."}\n\nYour sign-in code: ${opts.code}\n\nThis code expires in ${minutes} minutes and can only be used once. If you did not request it, ignore this email and do not share the code.`,
+  });
+}
+
+/** Delivers a staff invitation with the one-time acceptance link. */
+export async function sendInvitationEmail(
+  email: SendEmail,
+  opts: {
+    to: string;
+    schoolName?: string | null;
+    inviterName?: string | null;
+    roleName?: string | null;
+    acceptUrl: string;
+    expiresAt?: string | null;
+  },
+): Promise<EmailResult> {
+  const school = opts.schoolName || "your school";
+  const roleLine = opts.roleName ? ` as <strong>${escapeHtml(opts.roleName)}</strong>` : "";
+  const inviterLine = opts.inviterName
+    ? `${escapeHtml(opts.inviterName)} invited you to join ${escapeHtml(school)} on BIG Schools${roleLine}.`
+    : `You have been invited to join ${escapeHtml(school)} on BIG Schools${roleLine}.`;
+  const expiry = opts.expiresAt
+    ? `<p style="margin:0;color:${MUTED};">This invitation expires on ${escapeHtml(new Date(opts.expiresAt).toUTCString())}.</p>`
+    : "";
+
+  return deliver(email, {
+    to: opts.to,
+    from: { email: EMAIL_FROM_NO_REPLY, name: EMAIL_FROM_NAME },
+    subject: `Invitation to join ${school} on BIG Schools`,
+    html: layout({
+      heading: "You have been invited",
+      preheader: `Join ${school} on BIG Schools.`,
+      bodyHtml: `<p style="margin:0 0 12px 0;">${inviterLine}</p>
+        <p style="margin:0 0 20px 0;">Accept the invitation to create your account and join the school workspace.</p>
+        <p style="margin:0 0 20px 0;">
+          <a href="${escapeHtml(opts.acceptUrl)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px;">Accept invitation</a>
+        </p>
+        <p style="margin:0 0 12px 0;color:${MUTED};word-break:break-all;">If the button does not work, paste this link into your browser:<br>${escapeHtml(opts.acceptUrl)}</p>
+        ${expiry}`,
+    }),
+    text: `${opts.inviterName ? `${opts.inviterName} invited you` : "You have been invited"} to join ${school} on BIG Schools${opts.roleName ? ` as ${opts.roleName}` : ""}.\n\nAccept your invitation: ${opts.acceptUrl}\n${opts.expiresAt ? `\nThis invitation expires on ${new Date(opts.expiresAt).toUTCString()}.` : ""}`,
+  });
+}

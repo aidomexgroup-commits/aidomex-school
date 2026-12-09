@@ -1,5 +1,5 @@
 {
-  "name": "aidomex",
+  "name": "bigschools-production",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-07",
   "observability": {
@@ -15,12 +15,15 @@
     {
       "binding": "DB",
       "database_name": "aidomex-db",
-      "database_id": "fbcdfd5a-f7f2-47b2-878f-e5160ee8e5f6",
+      "database_id": "eaf9d82a-c667-493b-b38d-74368d8a54e7",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "aidomex-files" }
+  ],
+  "send_email": [
+    { "name": "EMAIL" }
   ],
   "queues": {
     "producers": [
@@ -31,7 +34,9 @@
     ]
   },
   "vars": {
-    "ENVIRONMENT": "development",
-    "JWT_ISSUER": "aidomex"
+    "ENVIRONMENT": "production",
+    "JWT_ISSUER": "bigschools",
+    // Base URL used in transactional email links (invitations).
+    "APP_URL": "https://bigschools.space"
   }
 }

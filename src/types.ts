@@ -2,9 +2,12 @@ export type Env = {
   DB: D1Database;
   FILES: R2Bucket;
   NOTIFICATIONS: Queue;
+  EMAIL: SendEmail;
   ENVIRONMENT: string;
   JWT_ISSUER: string;
   JWT_SECRET: string;
+  APP_URL?: string;
+  PAYMENT_WEBHOOK_SECRET?: string;
 };
 
 export type Role =
@@ -39,4 +42,6 @@ export type AppVariables = {
   tenant: TenantContext | null;
   user: AuthUser | null;
   membership: Membership | null;
+  /** Server-side session id carried by the JWT, used for immediate logout. */
+  sessionId: string | null;
 };

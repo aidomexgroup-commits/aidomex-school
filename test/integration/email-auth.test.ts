@@ -1,0 +1,422 @@
+import { describe, it, expect } from "vitest";
+import { env } from "cloudflare:test";
+import { app } from "../../src/index";
+
+const TEST_SECRET = "integration-test-secret";
+
+type SentEmail = { to: string; from: string; subject: string; html: string; text: string };
+
+class Mailbox {
+  sent: SentEmail[] = [];
+  failWith: { code: string; message: string } | null = null;
+
+  async send(message: any) {
+    if (this.failWith) {
+      const error: any = new Error(this.failWith.message);
+      error.code = this.failWith.code;
+      throw error;
+    }
+    const to = typeof message.to === "string" ? message.to : message.to?.email;
+    const from = typeof message.from === "string" ? message.from : message.from?.email;
+    this.sent.push({ to, from, subject: message.subject, html: message.html, text: message.text });
+    return { messageId: `msg_${this.sent.length}@test` };
+  }
+
+  last(): SentEmail {
+    const mail = this.sent[this.sent.length - 1];
+    if (!mail) throw new Error("no email was sent");
+    return mail;
+  }
+}
+
+function bindings(mailbox: Mailbox) {
+  return {
+    DB: env.DB,
+    FILES: (env as any).FILES,
+    NOTIFICATIONS: { send: async () => {} },
+    EMAIL: mailbox as any,
+    ENVIRONMENT: "staging",
+    JWT_ISSUER: "bigschools",
+    JWT_SECRET: TEST_SECRET,
+    APP_URL: "https://staging.bigschools.space",
+  } as any;
+}
+
+let ipCounter = 0;
+function nextIp(): string {
+  ipCounter += 1;
+  return `10.10.${Math.floor(ipCounter / 250)}.${ipCounter % 250}`;
+}
+
+async function call(
+  mailbox: Mailbox,
+  method: string,
+  path: string,
+  body?: unknown,
+  opts: { token?: string; tenant?: string; ip?: string } = {},
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "CF-Connecting-IP": opts.ip || nextIp(),
+  };
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  if (opts.tenant) headers["X-Tenant-Slug"] = opts.tenant;
+  return app.request(
+    `http://localhost${path}`,
+    {
+      method,
+      headers,
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    },
+    bindings(mailbox),
+  );
+}
+
+let emailCounter = 0;
+function uniqueEmail(label = "user"): string {
+  emailCounter += 1;
+  return `otp-${label}-${Date.now()}-${emailCounter}-${Math.random().toString(36).slice(2, 7)}@example.test`;
+}
+
+function codeFrom(mail: SentEmail): string {
+  const match = /Your sign-in code: (\d{6})/.exec(mail.text);
+  if (!match) throw new Error("no one-time code in the email body");
+  return match[1];
+}
+
+async function requestCode(mailbox: Mailbox, email: string): Promise<Response> {
+  return call(mailbox, "POST", "/api/auth/otp/request", { email });
+}
+
+async function signIn(mailbox: Mailbox, email: string, extra: Record<string, unknown> = {}) {
+  const requested = await requestCode(mailbox, email);
+  expect(requested.status).toBe(200);
+  const code = codeFrom(mailbox.last());
+  const res = await call(mailbox, "POST", "/api/auth/otp/verify", { email, code, ...extra });
+  return { res, code };
+}
+
+describe("passwordless email authentication", () => {
+  it("delivers a six-digit code without storing or returning the plaintext", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail();
+
+    const res = await requestCode(mailbox, email);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.ok).toBe(true);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+
+    expect(mailbox.sent).toHaveLength(1);
+    expect(mailbox.last().to).toBe(email);
+    expect(mailbox.last().from).toBe("no-reply@bigschools.space");
+    expect(mailbox.last().text).toContain("BIG Schools");
+
+    const code = codeFrom(mailbox.last());
+    expect(code).toMatch(/^\d{6}$/);
+    expect(JSON.stringify(body)).not.toContain(code);
+
+    const row = await env.DB.prepare(
+      "SELECT code_hash, attempts, consumed_at FROM email_otp_challenges WHERE email = ?",
+    )
+      .bind(email)
+      .first<any>();
+    expect(row.code_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row.code_hash).not.toContain(code);
+    expect(row.consumed_at).toBeNull();
+  });
+
+  it("creates a verified account with a session but no roles", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("new");
+
+    const { res } = await signIn(mailbox, email);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as any;
+    expect(data.token).toBeTruthy();
+    expect(data.isNewUser).toBe(true);
+    expect(data.membership).toBeNull();
+    expect(data.tenantSlug).toBeNull();
+
+    const me = await call(mailbox, "GET", "/api/auth/me", undefined, { token: data.token });
+    expect(me.status).toBe(200);
+    expect(((await me.json()) as any).user.email).toBe(email);
+
+    const user = await env.DB.prepare(
+      "SELECT email_verified_at, password_hash FROM platform_users WHERE email = ?",
+    )
+      .bind(email)
+      .first<any>();
+    expect(user.email_verified_at).toBeTruthy();
+    // A passwordless account can never satisfy the password route.
+    expect(user.password_hash).toBe("!passwordless");
+
+    const memberships = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM memberships m JOIN platform_users u ON u.id = m.user_id WHERE u.email = ?",
+    )
+      .bind(email)
+      .first<any>();
+    expect(memberships.n).toBe(0);
+  });
+
+  it("rejects a replayed code", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("replay");
+    const { res, code } = await signIn(mailbox, email);
+    expect(res.status).toBe(200);
+
+    const replay = await call(mailbox, "POST", "/api/auth/otp/verify", { email, code });
+    expect(replay.status).toBe(401);
+    expect(((await replay.json()) as any).error).toMatch(/invalid or expired/i);
+  });
+
+  it("rejects an expired code", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("expiry");
+    await requestCode(mailbox, email);
+    const code = codeFrom(mailbox.last());
+
+    await env.DB.prepare("UPDATE email_otp_challenges SET expires_at = ? WHERE email = ?")
+      .bind(new Date(Date.now() - 1000).toISOString(), email)
+      .run();
+
+    const res = await call(mailbox, "POST", "/api/auth/otp/verify", { email, code });
+    expect(res.status).toBe(401);
+  });
+
+  it("locks the challenge after five wrong attempts", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("lock");
+    await requestCode(mailbox, email);
+    const code = codeFrom(mailbox.last());
+
+    for (let i = 0; i < 5; i++) {
+      const wrong = await call(mailbox, "POST", "/api/auth/otp/verify", {
+        email,
+        code: String(100000 + i),
+      });
+      expect(wrong.status).toBe(401);
+    }
+
+    // The real code no longer works once the attempt budget is spent.
+    const afterLock = await call(mailbox, "POST", "/api/auth/otp/verify", { email, code });
+    expect(afterLock.status).toBe(401);
+
+    const row = await env.DB.prepare(
+      "SELECT attempts, consumed_at FROM email_otp_challenges WHERE email = ?",
+    )
+      .bind(email)
+      .first<any>();
+    expect(row.attempts).toBe(5);
+    expect(row.consumed_at).toBeTruthy();
+  });
+
+  it("enforces the resend cooldown without sending a second email", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("cooldown");
+
+    expect((await requestCode(mailbox, email)).status).toBe(200);
+    const second = await requestCode(mailbox, email);
+    expect(second.status).toBe(429);
+    expect(Number(second.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(mailbox.sent).toHaveLength(1);
+  });
+
+  it("rejects malformed requests", async () => {
+    const mailbox = new Mailbox();
+
+    expect((await call(mailbox, "POST", "/api/auth/otp/request", { email: "not-an-email" })).status).toBe(400);
+    expect((await call(mailbox, "POST", "/api/auth/otp/request", {})).status).toBe(400);
+    expect((await call(mailbox, "POST", "/api/auth/otp/request", "{not json")).status).toBe(400);
+
+    const email = uniqueEmail("malformed");
+    await requestCode(mailbox, email);
+    expect((await call(mailbox, "POST", "/api/auth/otp/verify", { email, code: "12345" })).status).toBe(400);
+    expect((await call(mailbox, "POST", "/api/auth/otp/verify", { email, code: "abcdef" })).status).toBe(400);
+    expect((await call(mailbox, "POST", "/api/auth/otp/verify", { code: "123456" })).status).toBe(400);
+    expect((await call(mailbox, "POST", "/api/auth/otp/verify", null)).status).toBe(400);
+  });
+
+  it("returns the same response for known and unknown addresses", async () => {
+    const mailbox = new Mailbox();
+    const known = uniqueEmail("known");
+    await signIn(mailbox, known);
+
+    // Move the earlier request outside the resend cooldown.
+    await env.DB.prepare("UPDATE email_otp_challenges SET created_at = ? WHERE email = ?")
+      .bind(new Date(Date.now() - 10 * 60 * 1000).toISOString(), known)
+      .run();
+
+    const knownRes = await requestCode(mailbox, known);
+    const unknownRes = await requestCode(mailbox, uniqueEmail("unknown"));
+    expect(knownRes.status).toBe(200);
+    expect(unknownRes.status).toBe(200);
+    expect(await knownRes.json()).toEqual(await unknownRes.json());
+    expect(mailbox.sent.length).toBe(3);
+  });
+
+  it("surfaces provider failures as a generic 502 and leaves no usable challenge", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("provider");
+    mailbox.failWith = { code: "E_PROVIDER_DOWN", message: "upstream unavailable" };
+
+    const res = await requestCode(mailbox, email);
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as any;
+    expect(body.error).toBe("unable to send verification email");
+    expect(JSON.stringify(body)).not.toContain("E_PROVIDER_DOWN");
+
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM email_otp_challenges WHERE email = ?")
+      .bind(email)
+      .first<any>();
+    expect(rows.n).toBe(0);
+
+    // No stale challenge and no resend cooldown after a failed delivery.
+    mailbox.failWith = null;
+    expect((await requestCode(mailbox, email)).status).toBe(200);
+  });
+
+  it("revokes the session on logout", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("logout");
+    const { res } = await signIn(mailbox, email);
+    const data = (await res.json()) as any;
+
+    expect((await call(mailbox, "GET", "/api/auth/me", undefined, { token: data.token })).status).toBe(200);
+
+    const logout = await call(mailbox, "POST", "/api/auth/logout", {}, { token: data.token });
+    expect(logout.status).toBe(200);
+    expect((await call(mailbox, "GET", "/api/auth/me", undefined, { token: data.token })).status).toBe(401);
+
+    const session = await env.DB.prepare(
+      "SELECT s.revoked_at FROM auth_sessions s JOIN platform_users u ON u.id = s.user_id WHERE u.email = ?",
+    )
+      .bind(email)
+      .first<any>();
+    expect(session.revoked_at).toBeTruthy();
+  });
+
+  it("accepts a staff invitation for the matching email and grants only the invited role", async () => {
+    const mailbox = new Mailbox();
+
+    const ownerEmail = uniqueEmail("owner");
+    const register = await call(mailbox, "POST", "/api/auth/register-school", {
+      schoolName: `Invite School ${ownerEmail}`,
+      adminName: "Owner",
+      email: ownerEmail,
+      password: "Pass12345!",
+    });
+    expect(register.status).toBe(201);
+    const owner = (await register.json()) as any;
+
+    const inviteeEmail = uniqueEmail("teacher");
+    const invite = await call(
+      mailbox,
+      "POST",
+      "/api/workforce/invitations",
+      { email: inviteeEmail, roleCode: "teacher" },
+      { token: owner.token, tenant: owner.tenant.slug },
+    );
+    expect(invite.status).toBe(201);
+    const inviteBody = (await invite.json()) as any;
+
+    const { res } = await signIn(mailbox, inviteeEmail);
+    const session = (await res.json()) as any;
+    expect(session.membership).toBeNull();
+
+    const accepted = await call(
+      mailbox,
+      "POST",
+      "/api/auth/invitation/accept",
+      { token: inviteBody.token },
+      { token: session.token },
+    );
+    expect(accepted.status).toBe(200);
+    const acceptedBody = (await accepted.json()) as any;
+    expect(acceptedBody.role).toBe("teacher");
+    expect(acceptedBody.tenant.slug).toBe(owner.tenant.slug);
+
+    const membership = await env.DB.prepare(
+      "SELECT m.role, m.status FROM memberships m JOIN platform_users u ON u.id = m.user_id WHERE u.email = ?",
+    )
+      .bind(inviteeEmail)
+      .first<any>();
+    expect(membership).toMatchObject({ role: "teacher", status: "active" });
+
+    // The new tenant-scoped session can read students but not touch finance.
+    const students = await call(mailbox, "GET", "/api/students", undefined, {
+      token: acceptedBody.token,
+      tenant: owner.tenant.slug,
+    });
+    expect(students.status).toBe(200);
+
+    const finance = await call(mailbox, "POST", "/api/finance/payment-plans", { instalments: 2 }, {
+      token: acceptedBody.token,
+      tenant: owner.tenant.slug,
+    });
+    expect(finance.status).toBe(403);
+
+    // The invitation is single use.
+    const again = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: inviteBody.token }, {
+      token: acceptedBody.token,
+    });
+    expect(again.status).toBe(409);
+
+    // Another invite cannot be redeemed by a different signed-in account.
+    const otherEmail = uniqueEmail("other");
+    const otherInvite = await call(
+      mailbox,
+      "POST",
+      "/api/workforce/invitations",
+      { email: otherEmail, roleCode: "teacher" },
+      { token: owner.token, tenant: owner.tenant.slug },
+    );
+    const otherToken = ((await otherInvite.json()) as any).token;
+    const wrongAccount = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: otherToken }, {
+      token: acceptedBody.token,
+    });
+    expect(wrongAccount.status).toBe(403);
+  });
+
+  it("registers a school only through an explicit step after verification", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("founder");
+
+    const { res } = await signIn(mailbox, email);
+    const session = (await res.json()) as any;
+
+    const schoolName = `Founders Academy ${Date.now()}`;
+    const created = await call(mailbox, "POST", "/api/auth/school/register", { schoolName }, { token: session.token });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as any;
+    expect(body.tenant.slug).toBeTruthy();
+
+    const onboarding = await call(mailbox, "GET", "/api/onboarding/school", undefined, {
+      token: body.token,
+      tenant: body.tenant.slug,
+    });
+    expect(onboarding.status).toBe(200);
+
+    const duplicate = await call(mailbox, "POST", "/api/auth/school/register", { schoolName }, { token: body.token });
+    expect(duplicate.status).toBe(409);
+  });
+
+  it("keeps password sign-in working for existing accounts", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("legacy");
+    const register = await call(mailbox, "POST", "/api/auth/register-school", {
+      schoolName: `Legacy School ${email}`,
+      adminName: "Legacy Owner",
+      email,
+      password: "Pass12345!",
+    });
+    expect(register.status).toBe(201);
+
+    const login = await call(mailbox, "POST", "/api/auth/login", { email, password: "Pass12345!" });
+    expect(login.status).toBe(200);
+    const data = (await login.json()) as any;
+    const me = await call(mailbox, "GET", "/api/auth/me", undefined, { token: data.token });
+    expect(me.status).toBe(200);
+    expect(((await me.json()) as any).user.email).toBe(email);
+  });
+});

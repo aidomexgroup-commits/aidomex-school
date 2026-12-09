@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
+import { sendInvitationEmail, sendWelcomeEmail } from "./lib/email";
 
 import authRoutes from "./routes/auth";
 import schoolRoutes from "./routes/schools";
@@ -84,15 +85,58 @@ app.get("*", async (c) => {
   return c.text("BIG SCHOOLS API running. Frontend not built.", 200);
 });
 
+function appUrl(env: Env): string {
+  return (env.APP_URL || "https://bigschools.space").replace(/\/$/, "");
+}
+
+/**
+ * Dispatches queued notifications through the email provider.
+ *
+ * Messages may contain one-time invitation links, so the body is never logged.
+ * Failures are retried by the queue and logged by type only.
+ */
+async function dispatchNotification(env: Env, body: any): Promise<void> {
+  switch (body?.type) {
+    case "staff_invitation":
+      await sendInvitationEmail(env.EMAIL, {
+        to: body.email,
+        schoolName: body.schoolName,
+        inviterName: body.inviterName,
+        roleName: body.roleName,
+        acceptUrl: `${appUrl(env)}/accept-invitation?token=${encodeURIComponent(body.token || "")}`,
+        expiresAt: body.expiresAt,
+      });
+      return;
+    case "welcome":
+      await sendWelcomeEmail(env.EMAIL, body.email, body.name);
+      return;
+    default:
+      // Notification types without an email channel are acknowledged as-is.
+      return;
+  }
+}
+
 // Queue consumer
 export default {
   fetch: app.fetch,
   async queue(batch: MessageBatch<any>, env: Env) {
     for (const msg of batch.messages) {
-      const body = msg.body;
-      console.log("notification", JSON.stringify(body));
-      // TODO: dispatch email/SMS via providers
-      msg.ack();
+      const body: any = msg.body || {};
+      try {
+        await dispatchNotification(env, body);
+        msg.ack();
+      } catch (error: any) {
+        console.error("notification dispatch failed", {
+          type: body.type || "unknown",
+          tenantId: body.tenantId || null,
+          reason: error?.code || error?.message || "unknown",
+        });
+        msg.retry({ delaySeconds: 60 });
+      }
     }
   },
 };
+
+// Exported for integration tests, which exercise the real router with a fake
+// email binding instead of going through the network.
+export { app };

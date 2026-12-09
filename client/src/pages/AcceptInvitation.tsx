@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, setToken, setTenantSlug } from "../lib/api";
+import { useAuth } from "../auth/AuthContext";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
@@ -8,8 +9,14 @@ import Input from "../components/ui/Input";
 export default function AcceptInvitation() {
   const [params] = useSearchParams();
   const nav = useNavigate();
+  const { requestEmailCode, verifyEmailCode, applyInvitation } = useAuth();
   const token = params.get("token") || "";
+  const [mode, setMode] = useState<"password" | "code">("password");
   const [form, setForm] = useState({ fullName: "", password: "" });
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [step, setStep] = useState<"email" | "code">("email");
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -28,6 +35,28 @@ export default function AcceptInvitation() {
     finally { setLoading(false); }
   };
 
+  const sendCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(""); setLoading(true);
+    try {
+      await requestEmailCode(email);
+      setStep("code");
+      setNotice(`If this email has a pending invitation, a 6-digit code is on its way to ${email}.`);
+    } catch (err: any) { setError(err.message); }
+    finally { setLoading(false); }
+  };
+
+  const verify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(""); setLoading(true);
+    try {
+      await verifyEmailCode(email, code.trim());
+      await applyInvitation(token);
+      nav("/workforce");
+    } catch (err: any) { setError(err.message); }
+    finally { setLoading(false); }
+  };
+
   return (
     <div className="min-h-screen bg-muted flex items-center justify-center px-4">
       <div className="w-full max-w-md">
@@ -36,13 +65,52 @@ export default function AcceptInvitation() {
         <Card className="p-6">
           {!token ? (
             <p className="text-sm text-red-600">This link is missing its invitation token.</p>
-          ) : (
+          ) : mode === "password" ? (
             <form onSubmit={submit} className="space-y-4">
               <Input placeholder="Your full name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
               <Input type="password" placeholder="Choose a password (min 8)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
               {error && <p className="text-sm text-red-600">{error}</p>}
               <Button className="w-full" disabled={loading}>{loading ? "Joining…" : "Join school"}</Button>
             </form>
+          ) : step === "email" ? (
+            <form onSubmit={sendCode} className="space-y-4">
+              <p className="text-sm text-text-muted">Use the email address this invitation was sent to. We will email you a one-time code.</p>
+              <Input type="email" placeholder="Invited email address" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              {error && <p className="text-sm text-red-600">{error}</p>}
+              <Button className="w-full" disabled={loading}>{loading ? "Sending…" : "Email me a code"}</Button>
+            </form>
+          ) : (
+            <form onSubmit={verify} className="space-y-4">
+              {notice && <p className="text-sm text-text-muted">{notice}</p>}
+              <Input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="6-digit code"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                required
+              />
+              {error && <p className="text-sm text-red-600">{error}</p>}
+              <Button className="w-full" disabled={loading || code.length !== 6}>{loading ? "Joining…" : "Verify and join"}</Button>
+              <button type="button" className="text-sm text-text-muted hover:underline" onClick={() => { setStep("email"); setCode(""); setError(""); setNotice(""); }}>
+                Change email
+              </button>
+            </form>
+          )}
+
+          {token && (
+            <div className="mt-5 border-t border-border/60 pt-4 text-center text-sm text-text-muted">
+              {mode === "password" ? (
+                <button type="button" className="text-brand font-medium hover:underline" onClick={() => { setMode("code"); setError(""); }}>
+                  Join with an email code instead
+                </button>
+              ) : (
+                <button type="button" className="text-brand font-medium hover:underline" onClick={() => { setMode("password"); setError(""); }}>
+                  Set a password instead
+                </button>
+              )}
+            </div>
           )}
         </Card>
       </div>

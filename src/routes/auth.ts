@@ -4,11 +4,43 @@ import { all, first, run, newId } from "../lib/db";
 import { hashPassword, verifyPassword, signToken } from "../lib/auth";
 import { hashToken } from "../lib/workforce";
 import { roleMembershipRole } from "../lib/permissions";
+import { audit } from "../lib/audit";
+import { sendOtpEmail, EmailDeliveryError } from "../lib/email";
+import { createSession, revokeSession, SESSION_TTL_SECONDS } from "../lib/session";
+import {
+  OTP_MAX_ATTEMPTS,
+  OTP_REQUESTS_PER_HOUR,
+  OTP_REQUEST_IP_PER_HOUR,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_TTL_MS,
+  OTP_VERIFY_PER_10_MIN,
+  clientIp,
+  generateOtp,
+  hashIdentifier,
+  hashOtp,
+  normalizeEmail,
+  rateLimit,
+  recordAuthEvent,
+  timingSafeEqualHex,
+} from "../lib/otp";
 import { z } from "zod";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 import { normalizeSlug, isReserved, uniqueSuffix } from "../lib/slug";
+
+// Passwords are always PBKDF2 strings. This sentinel can never verify, so a
+// passwordless account cannot be signed into through the password route.
+const UNUSABLE_PASSWORD_HASH = "!passwordless";
+
+function otpSecret(env: Env): string {
+  return env.JWT_SECRET;
+}
+
+function retryAfter(c: any, seconds: number, message: string) {
+  c.header("Retry-After", String(seconds));
+  return c.json({ error: message, retryAfter: seconds }, 429);
+}
 
 // override: real implementation
 async function uniqueSlugDb(db: D1Database, base: string): Promise<string> {
@@ -85,7 +117,474 @@ app.post("/login", async (c) => {
     sub: user.id, email: user.email, name: user.full_name,
     platformAdmin: !!user.is_platform_admin, tenantId: tenantSlugFinal,
   }, "7d");
+  await run(c.env.DB, "UPDATE platform_users SET last_login_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
   return c.json({ user: { id: user.id, email: user.email, name: user.full_name, platformAdmin: !!user.is_platform_admin }, tenantSlug: tenantSlugFinal, token });
+});
+
+// ---------------------------------------------------------------------------
+// Passwordless email authentication (six-digit one-time code)
+// ---------------------------------------------------------------------------
+
+const otpRequestSchema = z.object({
+  email: z.string().email().max(254),
+  tenantSlug: z.string().min(1).max(63).optional(),
+});
+
+/**
+ * Requests a sign-in code. The response is identical whether or not an account
+ * exists, and a code is sent either way, so this endpoint cannot be used to
+ * enumerate accounts.
+ */
+app.post("/otp/request", async (c) => {
+  const parsed = otpRequestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+
+  const email = normalizeEmail(parsed.data.email);
+  const secret = otpSecret(c.env);
+  const ip = clientIp(c.req.raw);
+  const emailHash = await hashIdentifier(secret, "email", email);
+  const ipHash = await hashIdentifier(secret, "ip", ip);
+
+  // Cooldown first: repeated clicks should not burn the hourly quota.
+  const previous = await first<any>(
+    c.env.DB,
+    "SELECT created_at FROM email_otp_challenges WHERE email = ? ORDER BY created_at DESC LIMIT 1",
+    [email],
+  );
+  if (previous) {
+    const elapsed = Date.now() - Date.parse(previous.created_at);
+    if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+      const wait = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+      await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", emailHash, ipHash });
+      return retryAfter(c, wait, "please wait before requesting another code");
+    }
+  }
+
+  const ipLimit = await rateLimit(c.env.DB, `otp:req:ip:${ipHash}`, OTP_REQUEST_IP_PER_HOUR, 60 * 60 * 1000);
+  if (!ipLimit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", emailHash, ipHash });
+    return retryAfter(c, ipLimit.retryAfterSeconds, "too many requests");
+  }
+  const emailLimit = await rateLimit(c.env.DB, `otp:req:email:${emailHash}`, OTP_REQUESTS_PER_HOUR, 60 * 60 * 1000);
+  if (!emailLimit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", emailHash, ipHash });
+    return retryAfter(c, emailLimit.retryAfterSeconds, "too many requests");
+  }
+
+  const user = await first<any>(
+    c.env.DB,
+    "SELECT id, full_name FROM platform_users WHERE lower(email) = ?",
+    [email],
+  );
+  let schoolName: string | null = null;
+  if (parsed.data.tenantSlug) {
+    const tenant = await first<any>(c.env.DB, "SELECT name FROM tenants WHERE slug = ?", [parsed.data.tenantSlug]);
+    schoolName = tenant?.name || null;
+  }
+
+  const challengeId = newId("otp");
+  const code = generateOtp();
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
+  const codeHash = await hashOtp(secret, challengeId, code);
+
+  // Only the newest code can ever be used.
+  await run(
+    c.env.DB,
+    "UPDATE email_otp_challenges SET consumed_at = ? WHERE email = ? AND purpose = 'login' AND consumed_at IS NULL",
+    [now, email],
+  );
+  await run(
+    c.env.DB,
+    `INSERT INTO email_otp_challenges (id, email, purpose, code_hash, max_attempts, expires_at, created_at, request_ip_hash)
+     VALUES (?,?,?,?,?,?,?,?)`,
+    [challengeId, email, "login", codeHash, OTP_MAX_ATTEMPTS, expiresAt, now, ipHash],
+  );
+
+  try {
+    await sendOtpEmail(c.env.EMAIL, {
+      to: email,
+      code,
+      name: user?.full_name || null,
+      schoolName,
+      expiresInMinutes: OTP_TTL_MS / 60000,
+    });
+  } catch (error) {
+    // A failed send must not leave a usable challenge behind, nor block an
+    // immediate retry with the resend cooldown.
+    await run(c.env.DB, "DELETE FROM email_otp_challenges WHERE id = ?", [challengeId]);
+    const reason = error instanceof EmailDeliveryError ? error.code : "email_send_failed";
+    console.error("otp email delivery failed", { code: reason });
+    await recordAuthEvent(c.env.DB, { event: "otp_delivery_failed", userId: user?.id || null, emailHash, ipHash });
+    return c.json({ error: "unable to send verification email" }, 502);
+  }
+
+  await recordAuthEvent(c.env.DB, { event: "otp_requested", userId: user?.id || null, emailHash, ipHash });
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    ok: true,
+    expiresInSeconds: OTP_TTL_MS / 1000,
+    resendAfterSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+  });
+});
+
+const otpVerifySchema = z.object({
+  email: z.string().email().max(254),
+  code: z.string().regex(/^\d{6}$/),
+  tenantSlug: z.string().min(1).max(63).optional(),
+  fullName: z.string().min(2).max(120).optional(),
+});
+
+/**
+ * Verifies a code and starts a session. New addresses get an account with no
+ * memberships or roles; privileged access only ever comes from a school admin's
+ * invitation or an explicit school registration.
+ */
+app.post("/otp/verify", async (c) => {
+  const parsed = otpVerifySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+
+  const email = normalizeEmail(parsed.data.email);
+  const secret = otpSecret(c.env);
+  const ip = clientIp(c.req.raw);
+  const emailHash = await hashIdentifier(secret, "email", email);
+  const ipHash = await hashIdentifier(secret, "ip", ip);
+
+  const verifyLimit = await rateLimit(c.env.DB, `otp:verify:email:${emailHash}`, OTP_VERIFY_PER_10_MIN, 10 * 60 * 1000);
+  if (!verifyLimit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", emailHash, ipHash });
+    return retryAfter(c, verifyLimit.retryAfterSeconds, "too many attempts");
+  }
+  const verifyIpLimit = await rateLimit(c.env.DB, `otp:verify:ip:${ipHash}`, OTP_VERIFY_PER_10_MIN * 3, 10 * 60 * 1000);
+  if (!verifyIpLimit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", emailHash, ipHash });
+    return retryAfter(c, verifyIpLimit.retryAfterSeconds, "too many attempts");
+  }
+
+  const invalid = () => c.json({ error: "invalid or expired code" }, 401);
+
+  const challenge = await first<any>(
+    c.env.DB,
+    `SELECT id, code_hash, attempts, max_attempts, expires_at
+       FROM email_otp_challenges
+      WHERE email = ? AND purpose = 'login' AND consumed_at IS NULL
+      ORDER BY created_at DESC LIMIT 1`,
+    [email],
+  );
+  if (!challenge) return invalid();
+
+  if (Date.parse(challenge.expires_at) <= Date.now() || challenge.attempts >= challenge.max_attempts) {
+    await run(c.env.DB, "UPDATE email_otp_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL", [
+      new Date().toISOString(),
+      challenge.id,
+    ]);
+    await recordAuthEvent(c.env.DB, { event: "otp_failed", emailHash, ipHash });
+    return invalid();
+  }
+
+  const expected = await hashOtp(secret, challenge.id, parsed.data.code);
+  const matches = timingSafeEqualHex(expected, challenge.code_hash);
+  const attempts = challenge.attempts + 1;
+
+  if (!matches) {
+    const locked = attempts >= challenge.max_attempts;
+    await run(
+      c.env.DB,
+      "UPDATE email_otp_challenges SET attempts = ?, consumed_at = CASE WHEN ? THEN ? ELSE consumed_at END WHERE id = ? AND consumed_at IS NULL",
+      [attempts, locked ? 1 : 0, new Date().toISOString(), challenge.id],
+    );
+    await recordAuthEvent(c.env.DB, { event: locked ? "otp_locked" : "otp_failed", emailHash, ipHash });
+    return invalid();
+  }
+
+  // Single use: only the request that actually flips consumed_at may proceed.
+  const consumed = await run(
+    c.env.DB,
+    "UPDATE email_otp_challenges SET consumed_at = ?, attempts = ? WHERE id = ? AND consumed_at IS NULL",
+    [new Date().toISOString(), attempts, challenge.id],
+  );
+  if (!consumed.meta || consumed.meta.changes === 0) return invalid();
+
+  const now = new Date().toISOString();
+  let user = await first<any>(
+    c.env.DB,
+    "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE lower(email) = ?",
+    [email],
+  );
+  let isNewUser = false;
+
+  if (!user) {
+    const userId = newId("usr");
+    const fullName = parsed.data.fullName?.trim() || email.split("@")[0];
+    try {
+      await run(
+        c.env.DB,
+        `INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin, email_verified_at, last_login_at)
+         VALUES (?,?,?,?,0,?,?)`,
+        [userId, email, UNUSABLE_PASSWORD_HASH, fullName, now, now],
+      );
+      user = { id: userId, email, full_name: fullName, is_platform_admin: 0 };
+      isNewUser = true;
+    } catch {
+      // A concurrent first sign-in won the insert; use that account.
+      user = await first<any>(
+        c.env.DB,
+        "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE lower(email) = ?",
+        [email],
+      );
+      if (!user) return c.json({ error: "unable to create account" }, 500);
+    }
+  } else {
+    await run(
+      c.env.DB,
+      "UPDATE platform_users SET email_verified_at = COALESCE(email_verified_at, ?), last_login_at = ? WHERE id = ?",
+      [now, now, user.id],
+    );
+  }
+
+  // Resolve the tenant exactly like password sign-in, but never trust a slug the
+  // user holds no active membership for.
+  let membership: any = null;
+  if (parsed.data.tenantSlug) {
+    membership = await first<any>(
+      c.env.DB,
+      `SELECT m.role, t.id AS tenant_id, t.slug, t.name
+         FROM memberships m JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.user_id = ? AND m.status = 'active' AND t.slug = ?`,
+      [user.id, parsed.data.tenantSlug],
+    );
+    if (!membership && !user.is_platform_admin) {
+      return c.json({ error: "no access to this school" }, 403);
+    }
+  } else {
+    membership = await first<any>(
+      c.env.DB,
+      `SELECT m.role, t.id AS tenant_id, t.slug, t.name
+         FROM memberships m JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.user_id = ? AND m.status = 'active' AND t.status != 'suspended'
+        ORDER BY m.created_at LIMIT 1`,
+      [user.id],
+    );
+  }
+
+  const session = await createSession(
+    c.env,
+    {
+      id: user.id,
+      email: user.email,
+      fullName: user.full_name,
+      isPlatformAdmin: !!user.is_platform_admin,
+    },
+    { tenantSlug: membership?.slug || parsed.data.tenantSlug || null, request: c.req.raw },
+  );
+
+  await recordAuthEvent(c.env.DB, { event: "otp_verified", userId: user.id, emailHash, ipHash });
+  await audit(c.env, {
+    tenantId: membership?.tenant_id || null,
+    actorUserId: user.id,
+    action: "auth.otp_sign_in",
+    targetType: "platform_user",
+    targetId: user.id,
+    metadata: { isNewUser, tenant: membership?.slug || null },
+  });
+
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    token: session.token,
+    expiresAt: session.expiresAt,
+    expiresInSeconds: SESSION_TTL_SECONDS,
+    isNewUser,
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.full_name,
+      platformAdmin: !!user.is_platform_admin,
+    },
+    tenantSlug: membership?.slug || null,
+    membership: membership
+      ? { tenantId: membership.tenant_id, slug: membership.slug, name: membership.name, role: membership.role }
+      : null,
+  });
+});
+
+/** Revokes the current session server-side; the token stops working immediately. */
+app.post("/logout", async (c) => {
+  const sid = c.get("sessionId");
+  if (sid) {
+    await revokeSession(c.env, sid);
+    await recordAuthEvent(c.env.DB, { event: "session_revoked", userId: c.get("user")?.id || null });
+  }
+  return c.json({ ok: true });
+});
+
+/**
+ * Accepts a staff invitation for the signed-in account. The invitation must be
+ * addressed to the session's email, so a leaked link cannot be redeemed by a
+ * different account.
+ */
+app.post("/invitation/accept", async (c) => {
+  const user = c.get("user");
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parsed = z
+    .object({ token: z.string().min(16), fullName: z.string().min(2).max(120).optional() })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+
+  const tokenHash = await hashToken(parsed.data.token);
+  const invite = await first<any>(c.env.DB, "SELECT * FROM staff_invitations WHERE token_hash = ?", [tokenHash]);
+  if (!invite) return c.json({ error: "invalid invitation" }, 404);
+  if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
+    return c.json({ error: "this invitation belongs to a different email address" }, 403);
+  }
+  if (invite.status !== "pending") return c.json({ error: "invitation is no longer valid" }, 409);
+  if (Date.parse(invite.expires_at) < Date.now()) {
+    await run(c.env.DB, "UPDATE staff_invitations SET status = 'expired' WHERE id = ?", [invite.id]);
+    return c.json({ error: "invitation has expired" }, 410);
+  }
+  const tenant = await first<any>(c.env.DB, "SELECT id, slug, name FROM tenants WHERE id = ?", [invite.tenant_id]);
+  if (!tenant) return c.json({ error: "school not found" }, 404);
+
+  if (parsed.data.fullName) {
+    await run(c.env.DB, "UPDATE platform_users SET full_name = ? WHERE id = ? AND (full_name = '' OR full_name IS NULL)", [
+      parsed.data.fullName,
+      user.id,
+    ]);
+  }
+
+  const membershipRole = invite.role_code
+    ? await roleMembershipRole(c.env.DB, invite.tenant_id, invite.role_code)
+    : "staff";
+  const existing = await first<any>(c.env.DB, "SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ?", [
+    invite.tenant_id,
+    user.id,
+  ]);
+  if (existing) {
+    await run(c.env.DB, "UPDATE memberships SET role = ?, status = 'active' WHERE id = ?", [membershipRole, existing.id]);
+  } else {
+    await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [
+      newId("mem"),
+      invite.tenant_id,
+      user.id,
+      membershipRole,
+      "active",
+    ]);
+  }
+  if (invite.staff_id) {
+    await run(c.env.DB, "UPDATE staff SET user_id = ?, status = 'active', onboarding_status = 'active' WHERE tenant_id = ? AND id = ?", [
+      user.id,
+      invite.tenant_id,
+      invite.staff_id,
+    ]);
+  }
+  await run(c.env.DB, "UPDATE staff_invitations SET status = 'accepted', accepted_at = ? WHERE id = ?", [
+    new Date().toISOString(),
+    invite.id,
+  ]);
+  await audit(c.env, {
+    tenantId: invite.tenant_id,
+    actorUserId: user.id,
+    action: "staff.invitation_accepted",
+    targetType: "staff_invitation",
+    targetId: invite.id,
+    metadata: { method: "email_otp", role: invite.role_code || null },
+  });
+  await recordAuthEvent(c.env.DB, {
+    event: "invitation_accepted",
+    userId: user.id,
+    emailHash: await hashIdentifier(otpSecret(c.env), "email", user.email),
+  });
+
+  // Rotate the session so the JWT carries the newly granted tenant.
+  const previousSid = c.get("sessionId");
+  if (previousSid) await revokeSession(c.env, previousSid);
+  const session = await createSession(
+    c.env,
+    { id: user.id, email: user.email, fullName: user.fullName, isPlatformAdmin: user.isPlatformAdmin },
+    { tenantSlug: tenant.slug, request: c.req.raw },
+  );
+
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    token: session.token,
+    expiresAt: session.expiresAt,
+    user: { id: user.id, email: user.email, name: user.fullName },
+    tenant,
+    role: membershipRole,
+  });
+});
+
+/**
+ * Creates a school for the already verified account. Verification alone never
+ * creates a tenant or role; this explicit step does, matching the existing
+ * self-service registration semantics.
+ */
+app.post("/school/register", async (c) => {
+  const user = c.get("user");
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+
+  const parsed = z
+    .object({
+      schoolName: z.string().min(2).max(120),
+      adminName: z.string().min(2).max(120).optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
+  const { schoolName } = parsed.data;
+
+  const owns = await first<any>(
+    c.env.DB,
+    "SELECT m.id FROM memberships m WHERE m.user_id = ? AND m.role = 'owner' AND m.status = 'active' LIMIT 1",
+    [user.id],
+  );
+  if (owns) return c.json({ error: "this account already owns a school" }, 409);
+
+  const base = normalizeSlug(schoolName);
+  if (isReserved(base)) return c.json({ error: "school name reserved" }, 400);
+  const slug = await uniqueSlugDb(c.env.DB, base);
+
+  const tenantId = newId("ten");
+  await run(c.env.DB, "INSERT INTO tenants (id, slug, name, status) VALUES (?,?,?,?)", [tenantId, slug, schoolName, "trial"]);
+  await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [
+    newId("mem"),
+    tenantId,
+    user.id,
+    "owner",
+    "active",
+  ]);
+  await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [
+    newId("sub"),
+    tenantId,
+    "plan_starter",
+    "trial",
+  ]);
+  await audit(c.env, {
+    tenantId,
+    actorUserId: user.id,
+    action: "school.registered",
+    targetType: "tenant",
+    targetId: tenantId,
+    metadata: { method: "email_otp" },
+  });
+
+  const previousSid = c.get("sessionId");
+  if (previousSid) await revokeSession(c.env, previousSid);
+  const session = await createSession(
+    c.env,
+    { id: user.id, email: user.email, fullName: user.fullName, isPlatformAdmin: user.isPlatformAdmin },
+    { tenantSlug: slug, request: c.req.raw },
+  );
+
+  c.header("Cache-Control", "no-store");
+  return c.json(
+    {
+      tenant: { id: tenantId, slug, name: schoolName },
+      user: { id: user.id, email: user.email, name: user.fullName },
+      token: session.token,
+      expiresAt: session.expiresAt,
+      url: `https://${slug}.aidomex.com`,
+    },
+    201,
+  );
 });
 
 const acceptInvitationSchema = z.object({
@@ -113,8 +612,8 @@ app.post("/accept-invitation", async (c) => {
   let user = await first<any>(c.env.DB, "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE email = ?", [invite.email.toLowerCase()]);
   if (!user) {
     const userId = newId("usr");
-    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)",
-      [userId, invite.email.toLowerCase(), await hashPassword(password), fullName || invite.email.split("@")[0]]);
+    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin, email_verified_at) VALUES (?,?,?,?,0,?)",
+      [userId, invite.email.toLowerCase(), await hashPassword(password), fullName || invite.email.split("@")[0], new Date().toISOString()]);
     user = { id: userId, email: invite.email.toLowerCase(), full_name: fullName || invite.email.split("@")[0] };
   } else {
     const ok = await verifyPassword(password, (await first<any>(c.env.DB, "SELECT password_hash FROM platform_users WHERE id = ?", [user.id]))?.password_hash || "");

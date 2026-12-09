@@ -576,7 +576,23 @@ app.post("/invitations", async (c) => {
   await run(c.env.DB,
     "INSERT INTO staff_invitations (id, tenant_id, staff_id, email, phone, role_code, token_hash, expires_at, invited_by) VALUES (?,?,?,?,?,?,?,?,?)",
     [id, t.tenantId, body.staffId || null, body.email.toLowerCase(), body.phone || null, body.roleCode || null, await hashToken(token), expiresAt, user.id]);
-  await c.env.NOTIFICATIONS.send({ type: "staff_invitation", tenantId: t.tenantId, email: body.email, invitationId: id, expiresAt });
+
+  // The queue consumer builds and sends the invitation email. Its body carries
+  // the one-time token, so it is never logged.
+  const roleRow = body.roleCode
+    ? await first<any>(c.env.DB, "SELECT name FROM role_catalog WHERE code = ?", [body.roleCode])
+    : null;
+  await c.env.NOTIFICATIONS.send({
+    type: "staff_invitation",
+    tenantId: t.tenantId,
+    email: body.email.toLowerCase(),
+    invitationId: id,
+    expiresAt,
+    token,
+    schoolName: t.name,
+    inviterName: user.fullName,
+    roleName: roleRow?.name || body.roleCode || null,
+  });
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.invited", targetType: "staff_invitation", targetId: id, metadata: { email: body.email, role: body.roleCode || null } });
   return c.json({ id, token, expiresAt }, 201);
 });

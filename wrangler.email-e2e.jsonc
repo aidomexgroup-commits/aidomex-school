@@ -1,0 +1,14 @@
+{
+  // Dev-only Worker config for verifying real email delivery.
+  // Run with: npx wrangler dev -c wrangler.email-e2e.jsonc
+  // Do not deploy this config.
+  "name": "aidomex-email-e2e",
+  "main": "scripts/email-e2e.ts",
+  "compatibility_date": "2026-12-07",
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "remote": true
+    }
+  ]
+}

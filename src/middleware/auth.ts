@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { Env, AppVariables, AuthUser, Membership } from "../types";
 import { verifyToken } from "../lib/auth";
+import { isSessionActive } from "../lib/session";
 import { first } from "../lib/db";
 import { effectiveRoleCodes, hasAnyPermission } from "../lib/permissions";
 
@@ -31,6 +32,7 @@ export async function authMiddleware(c: Context<{ Bindings: Env; Variables: AppV
   if (!auth || !auth.startsWith("Bearer ")) {
     c.set("user", null);
     c.set("membership", null);
+    c.set("sessionId", null);
     await next();
     return;
   }
@@ -39,9 +41,24 @@ export async function authMiddleware(c: Context<{ Bindings: Env; Variables: AppV
   if (!payload) {
     c.set("user", null);
     c.set("membership", null);
+    c.set("sessionId", null);
     await next();
     return;
   }
+
+  // Tokens issued by passwordless sign-in carry a session id. A revoked or
+  // expired session stops working even though the JWT itself is still valid.
+  // Legacy password tokens have no session id and keep working until they expire.
+  const sid = typeof payload.sid === "string" && payload.sid ? payload.sid : null;
+  if (sid && !(await isSessionActive(c.env, sid))) {
+    c.set("user", null);
+    c.set("membership", null);
+    c.set("sessionId", null);
+    await next();
+    return;
+  }
+  c.set("sessionId", sid);
+
   const user: AuthUser = {
     id: payload.sub as string,
     email: payload.email as string,
