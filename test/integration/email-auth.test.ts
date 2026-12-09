@@ -9,6 +9,8 @@ type SentEmail = { to: string; from: string; subject: string; html: string; text
 class Mailbox {
   sent: SentEmail[] = [];
   failWith: { code: string; message: string } | null = null;
+  /** Simulates a deployment where the EMAIL binding was never configured. */
+  missing = false;
 
   async send(message: any) {
     if (this.failWith) {
@@ -34,7 +36,7 @@ function bindings(mailbox: Mailbox) {
     DB: env.DB,
     FILES: (env as any).FILES,
     NOTIFICATIONS: { send: async () => {} },
-    EMAIL: mailbox as any,
+    EMAIL: mailbox.missing ? undefined : (mailbox as any),
     ENVIRONMENT: "staging",
     JWT_ISSUER: "bigschools",
     JWT_SECRET: TEST_SECRET,
@@ -263,7 +265,8 @@ describe("passwordless email authentication", () => {
     const res = await requestCode(mailbox, email);
     expect(res.status).toBe(502);
     const body = (await res.json()) as any;
-    expect(body.error).toBe("unable to send verification email");
+    expect(body.error).toBe("Unable to send your verification code. Please try again shortly.");
+    expect(body.code).toBe("email_send_failed");
     expect(JSON.stringify(body)).not.toContain("E_PROVIDER_DOWN");
 
     const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM email_otp_challenges WHERE email = ?")
@@ -274,6 +277,42 @@ describe("passwordless email authentication", () => {
     // No stale challenge and no resend cooldown after a failed delivery.
     mailbox.failWith = null;
     expect((await requestCode(mailbox, email)).status).toBe(200);
+  });
+
+  it("reports a plan-restricted recipient as retryable unavailability, not a crash", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("restricted");
+    // Exactly what Cloudflare returns on the free plan for an address that is
+    // not a verified destination.
+    mailbox.failWith = { code: "E_RECIPIENT_PLAN_RESTRICTED", message: "recipient not verified" };
+
+    const res = await requestCode(mailbox, email);
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as any;
+    expect(body.code).toBe("email_recipient_restricted");
+    expect(body.error).toContain("temporarily unavailable");
+    expect(JSON.stringify(body)).not.toContain("E_RECIPIENT_PLAN_RESTRICTED");
+    expect(JSON.stringify(body)).not.toContain("not verified");
+
+    // No challenge survives, so a later attempt is not blocked by a cooldown.
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM email_otp_challenges WHERE email = ?")
+      .bind(email)
+      .first<any>();
+    expect(rows.n).toBe(0);
+
+    mailbox.failWith = null;
+    expect((await requestCode(mailbox, email)).status).toBe(200);
+  });
+
+  it("reports a missing EMAIL binding as unavailability", async () => {
+    const mailbox = new Mailbox();
+    const email = uniqueEmail("nobinding");
+    mailbox.missing = true;
+
+    const res = await requestCode(mailbox, email);
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).code).toBe("email_unavailable");
+    expect(mailbox.sent.length).toBe(0);
   });
 
   it("revokes the session on logout", async () => {

@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword, signToken } from "../lib/auth";
 import { hashToken } from "../lib/workforce";
 import { roleMembershipRole } from "../lib/permissions";
 import { audit } from "../lib/audit";
-import { sendOtpEmail, EmailDeliveryError } from "../lib/email";
+import { sendOtpEmail, EmailDeliveryError, classifyDeliveryFailure } from "../lib/email";
 import { createSession, revokeSession, SESSION_TTL_SECONDS } from "../lib/session";
 import {
   OTP_MAX_ATTEMPTS,
@@ -163,6 +163,36 @@ app.post("/login", async (c) => {
 // Passwordless email authentication (six-digit one-time code)
 // ---------------------------------------------------------------------------
 
+/**
+ * Maps a delivery failure onto a status the client can act on. The provider's
+ * own code stays in the logs and audit trail; the response only carries a
+ * coarse, non-sensitive reason.
+ */
+function deliveryFailureResponse(c: any, kind: "unavailable" | "recipient_restricted" | "rejected") {
+  if (kind === "rejected") {
+    return c.json(
+      { error: "Unable to send your verification code. Please try again shortly.", code: "email_send_failed" },
+      502,
+    );
+  }
+  if (kind === "recipient_restricted") {
+    return c.json(
+      {
+        error: "Email delivery is temporarily unavailable for this address. Your details have not been lost.",
+        code: "email_recipient_restricted",
+      },
+      503,
+    );
+  }
+  return c.json(
+    {
+      error: "Email delivery is temporarily unavailable. Your details have not been lost.",
+      code: "email_unavailable",
+    },
+    503,
+  );
+}
+
 const otpRequestSchema = z.object({
   email: z.string().email().max(254),
   tenantSlug: z.string().min(1).max(63).optional(),
@@ -254,7 +284,7 @@ app.post("/otp/request", async (c) => {
     const reason = error instanceof EmailDeliveryError ? error.code : "email_send_failed";
     console.error("otp email delivery failed", { code: reason });
     await recordAuthEvent(c.env.DB, { event: "otp_delivery_failed", userId: user?.id || null, emailHash, ipHash });
-    return c.json({ error: "unable to send verification email" }, 502);
+    return deliveryFailureResponse(c, classifyDeliveryFailure(error));
   }
 
   await recordAuthEvent(c.env.DB, { event: "otp_requested", userId: user?.id || null, emailHash, ipHash });

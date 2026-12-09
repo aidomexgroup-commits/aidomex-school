@@ -42,6 +42,28 @@ const FOUNDING_ROLES = [
   },
 ];
 
+/**
+ * Turns an API failure into something the applicant can act on. Delivery
+ * problems are never reported as success, and the wording never suggests the
+ * school was created when it was not.
+ */
+function failureMessage(e: any): string {
+  if (e?.status === 429) {
+    const wait = Number(e?.retryAfter);
+    return Number.isFinite(wait) && wait > 0
+      ? `Your request has been received. Please wait ${wait} seconds before requesting another code.`
+      : "Your request has been received. Please wait before requesting another code.";
+  }
+  if (e?.status === 400) return "Enter a valid email address.";
+  if (e?.code === "email_recipient_restricted") {
+    return "Email delivery is temporarily unavailable for this address, so no code was sent. Your details have not been lost — please try again shortly.";
+  }
+  if (e?.code === "email_unavailable" || e?.status === 503) {
+    return "Email delivery is temporarily unavailable. Your school has not been created and your details have not been lost — please try again shortly.";
+  }
+  return e?.message || "Something went wrong. Please try again.";
+}
+
 export default function RegisterSchool() {
   const { createSchool, requestEmailCode, verifyEmailCode } = useAuth();
   const nav = useNavigate();
@@ -66,7 +88,7 @@ export default function RegisterSchool() {
       await requestEmailCode(form.email);
       setStep("code");
       setNotice(`We sent a 6-digit code to ${form.email}. It expires in 10 minutes.`);
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(failureMessage(e)); }
     finally { setLoading(false); }
   };
 
@@ -81,7 +103,7 @@ export default function RegisterSchool() {
         roleCode: form.roleCode,
       });
       nav("/dashboard");
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(failureMessage(e)); }
     finally { setLoading(false); }
   };
 
@@ -147,7 +169,7 @@ export default function RegisterSchool() {
                   onClick={async () => {
                     setErr(""); setLoading(true);
                     try { await requestEmailCode(form.email); setNotice("A new code is on its way."); }
-                    catch (e: any) { setErr(e.message); }
+                    catch (e: any) { setErr(failureMessage(e)); }
                     finally { setLoading(false); }
                   }}
                 >

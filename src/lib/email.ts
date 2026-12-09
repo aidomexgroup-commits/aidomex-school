@@ -32,6 +32,29 @@ export class EmailDeliveryError extends Error {
 
 type EmailResult = { messageId: string };
 
+/**
+ * Provider codes that mean "this recipient cannot be reached from this account"
+ * rather than "the provider is broken". On the free Workers plan Cloudflare only
+ * delivers to verified destination addresses and answers E_RECIPIENT_PLAN_RESTRICTED
+ * for everything else.
+ */
+const RECIPIENT_RESTRICTED_CODES = new Set([
+  "E_RECIPIENT_PLAN_RESTRICTED",
+  "E_RECIPIENT_NOT_VERIFIED",
+  "E_RECIPIENT_SUPPRESSED",
+  "E_SENDER_NOT_VERIFIED",
+  "E_SENDER_NOT_ALLOWED",
+]);
+
+export type DeliveryFailureKind = "unavailable" | "recipient_restricted" | "rejected";
+
+/** Classifies a failed delivery without exposing the provider payload. */
+export function classifyDeliveryFailure(error: unknown): DeliveryFailureKind {
+  if (!(error instanceof EmailDeliveryError)) return "rejected";
+  if (error.code === "email_binding_unavailable") return "unavailable";
+  return RECIPIENT_RESTRICTED_CODES.has(error.code) ? "recipient_restricted" : "rejected";
+}
+
 async function deliver(email: SendEmail | undefined, message: EmailMessageBuilder): Promise<EmailResult> {
   if (!email || typeof email.send !== "function") {
     throw new EmailDeliveryError("email_binding_unavailable");

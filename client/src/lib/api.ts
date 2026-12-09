@@ -25,6 +25,18 @@ export async function api(path: string, opts: RequestInit = {}) {
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!res.ok) throw new Error(data?.error || res.statusText);
+  if (!res.ok) {
+    // Carry the machine-readable reason so callers can give actionable advice
+    // without parsing prose.
+    const err = new Error(data?.error || res.statusText) as Error & {
+      status?: number;
+      code?: string;
+      retryAfter?: number;
+    };
+    err.status = res.status;
+    err.code = data?.code;
+    err.retryAfter = data?.retryAfter;
+    throw err;
+  }
   return data;
 }
