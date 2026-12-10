@@ -19,10 +19,17 @@ app.get("/parent/children", async (c) => {
   return c.json({ children: rows });
 });
 
-// Parent/Student: attendance for a student
+// Parent/Student: attendance for a student (must be the caller's own child)
 app.get("/students/:id/attendance", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT * FROM attendance WHERE tenant_id=? AND student_id=? ORDER BY date DESC LIMIT 100", [t.tenantId, c.req.param("id")]);
+  const user = c.get("user")!;
+  const membership = c.get("membership");
+  const studentId = c.req.param("id");
+  if (!membership && !user.isPlatformAdmin) {
+    const link = await first(c.env.DB, "SELECT 1 as ok FROM guardians WHERE tenant_id=? AND student_id=? AND (user_id=? OR email=?)", [t.tenantId, studentId, user.id, user.email]);
+    if (!link) return c.json({ error: "forbidden" }, 403);
+  }
+  const rows = await all(c.env.DB, "SELECT * FROM attendance WHERE tenant_id=? AND student_id=? ORDER BY date DESC LIMIT 100", [t.tenantId, studentId]);
   return c.json({ attendance: rows });
 });
 

@@ -39,12 +39,10 @@ function NavLink({ entry, active }: { entry: NavEntry; active: boolean }) {
     <Link
       to={entry.to}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-        active ? "bg-[#DDF0E8] text-[#123D32]" : "text-[#D1E0D9] hover:bg-[#245447] hover:text-[#FFFFFF]"
-      }`}
+      className={`nav-link group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${active ? "active" : ""}`}
     >
-      <Icon name={entry.icon} className="h-4 w-4 shrink-0 text-[#E4EEE9] hover:text-[#FFFFFF] transition" />
-      {entry.label}
+      <Icon name={entry.icon} className="nav-icon h-4 w-4 shrink-0 transition" />
+      <span className="nav-label">{entry.label}</span>
     </Link>
   );
 }
@@ -70,7 +68,7 @@ export default function AppShell() {
       if (items.length === 0) return null;
       return (
         <div key={s.label}>
-          <p className="px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest text-[#B8CCC4]">{s.label}</p>
+          <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">{s.label}</p>
           {items.map((i) => (
             <NavLink key={i.to} entry={i} active={location.pathname === i.to} />
           ))}
@@ -80,13 +78,13 @@ export default function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-muted">
-      <aside className="hidden w-64 shrink-0 flex-col bg-gradient-to-b from-brand to-brand-dark lg:flex">
+      <aside className="app-sidebar hidden w-64 shrink-0 flex-col lg:flex">
         <div className="flex h-16 items-center border-b border-white/10 px-5">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald text-sm font-bold text-white">B</div>
             <div className="leading-tight">
               <div className="text-sm font-bold text-white">BIG SCHOOLS</div>
-              <div className="text-[10px] uppercase tracking-widest text-white/60">The Complete School OS</div>
+              <div className="text-[10px] uppercase tracking-widest text-[#B8CCC4]">The Complete School OS</div>
             </div>
           </div>
         </div>
@@ -94,7 +92,7 @@ export default function AppShell() {
           {renderGroups()}
           {platformAdmin && visibleItems.filter((i) => i.to === "/platform").map((i) => (
             <div key={i.to}>
-              <p className="px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest text-white/60">Platform</p>
+              <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">Platform</p>
               <NavLink entry={i} active={location.pathname === i.to} />
             </div>
           ))}
@@ -149,7 +147,7 @@ export default function AppShell() {
         {mobileOpen && (
           <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Workspace menu">
             <div className="absolute inset-0 bg-charcoal/50" onClick={() => setMobileOpen(false)} />
-            <div className="absolute inset-y-0 left-0 w-64 overflow-y-auto bg-gradient-to-b from-brand to-brand-dark p-3">
+            <div className="app-sidebar absolute inset-y-0 left-0 w-64 overflow-y-auto p-3">
               <button className="mb-2 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white" onClick={() => setMobileOpen(false)}>
                 <Icon name="lock" className="h-4 w-4" />
                 Close
@@ -157,7 +155,7 @@ export default function AppShell() {
               {renderGroups()}
               {platformAdmin && visibleItems.filter((i) => i.to === "/platform").map((i) => (
                 <div key={i.to}>
-                  <p className="px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest text-white/60">Platform</p>
+                  <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">Platform</p>
                   <NavLink entry={i} active={location.pathname === i.to} />
                 </div>
               ))}

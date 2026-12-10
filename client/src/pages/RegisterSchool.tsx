@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import Button from "../components/ui/Button";
@@ -48,19 +48,26 @@ const FOUNDING_ROLES = [
  * school was created when it was not.
  */
 function failureMessage(e: any): string {
+  if (e?.code === "email_recipient_restricted" || e?.code === "email_misconfigured") {
+    return "Email verification is temporarily unavailable. Please contact the platform administrator.";
+  }
+  if (e?.code === "email_rate_limited") {
+    const wait = Number(e?.retryAfter) || 60;
+    return `We could not send your verification email right now because email sending is busy. Your registration details have been saved. Please try again in ${wait} seconds.`;
+  }
+  if (e?.code === "email_recipient_rejected") {
+    return "We could not deliver to that email address. Please check the address or use a different one. Your details have not been lost.";
+  }
+  if (e?.code === "email_unavailable" || e?.code === "email_send_failed") {
+    return "We could not send your verification email right now. Your registration details have been saved. Please try again.";
+  }
   if (e?.status === 429) {
     const wait = Number(e?.retryAfter);
     return Number.isFinite(wait) && wait > 0
-      ? `Your request has been received. Please wait ${wait} seconds before requesting another code.`
-      : "Your request has been received. Please wait before requesting another code.";
+      ? `Please wait ${wait} seconds before requesting another code.`
+      : "Please wait before requesting another code.";
   }
   if (e?.status === 400) return "Enter a valid email address.";
-  if (e?.code === "email_recipient_restricted") {
-    return "Email delivery is temporarily unavailable for this address, so no code was sent. Your details have not been lost — please try again shortly.";
-  }
-  if (e?.code === "email_unavailable" || e?.status === 503) {
-    return "Email delivery is temporarily unavailable. Your school has not been created and your details have not been lost — please try again shortly.";
-  }
   return e?.message || "Something went wrong. Please try again.";
 }
 
@@ -78,6 +85,13 @@ export default function RegisterSchool() {
   const [notice, setNotice] = useState("");
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
 
   const set = (k: string) => (e: any) => setForm({ ...form, [k]: e.target.value });
 
@@ -85,9 +99,10 @@ export default function RegisterSchool() {
     e.preventDefault();
     setErr(""); setLoading(true);
     try {
-      await requestEmailCode(form.email);
+      const res: any = await requestEmailCode(form.email);
       setStep("code");
-      setNotice(`We sent a 6-digit code to ${form.email}. It expires in 10 minutes.`);
+      setCooldown(Number(res?.resendAfterSeconds) || 60);
+      setNotice(`Verification code sent. Please check your inbox and spam folder. We sent a 6-digit code to ${form.email}. It expires in 10 minutes.`);
     } catch (e: any) { setErr(failureMessage(e)); }
     finally { setLoading(false); }
   };
@@ -160,20 +175,30 @@ export default function RegisterSchool() {
                 {loading ? "Creating…" : "Verify and create school"}
               </Button>
               <div className="flex items-center justify-between text-sm text-text-muted">
-                <button type="button" className="hover:underline" onClick={() => { setStep("details"); setCode(""); setErr(""); setNotice(""); }}>
+                <button type="button" className="hover:underline" onClick={() => { setStep("details"); setCode(""); setErr(""); setNotice(""); setCooldown(0); }}>
                   Change details
                 </button>
                 <button
                   type="button"
-                  className="text-brand font-medium hover:underline"
+                  disabled={loading || cooldown > 0}
+                  className="text-brand font-medium hover:underline disabled:no-underline disabled:opacity-60"
                   onClick={async () => {
+                    if (cooldown > 0) return;
                     setErr(""); setLoading(true);
-                    try { await requestEmailCode(form.email); setNotice("A new code is on its way."); }
-                    catch (e: any) { setErr(failureMessage(e)); }
+                    try {
+                      const res: any = await requestEmailCode(form.email);
+                      setCooldown(Number(res?.resendAfterSeconds) || 60);
+                      setNotice("Verification code sent. Please check your inbox and spam folder.");
+                    }
+                    catch (e: any) {
+                      setErr(failureMessage(e));
+                      const wait = Number((e as any)?.retryAfter);
+                      if (Number.isFinite(wait) && wait > 0) setCooldown(wait);
+                    }
                     finally { setLoading(false); }
                   }}
                 >
-                  Resend code
+                  {cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}
                 </button>
               </div>
             </form>

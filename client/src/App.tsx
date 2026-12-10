@@ -2,6 +2,8 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import RegisterSchool from "./pages/RegisterSchool";
 import OnboardingWizard from "./pages/OnboardingWizard";
 import Workforce from "./pages/Workforce";
@@ -39,6 +41,8 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/register" element={<RegisterSchool />} />
       <Route path="/accept-invitation" element={<AcceptInvitation />} />
       <Route element={<PrivateRoute><AppShell /></PrivateRoute>}>

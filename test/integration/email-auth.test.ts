@@ -265,7 +265,7 @@ describe("passwordless email authentication", () => {
     const res = await requestCode(mailbox, email);
     expect(res.status).toBe(502);
     const body = (await res.json()) as any;
-    expect(body.error).toBe("Unable to send your verification code. Please try again shortly.");
+    expect(body.error).toBe("We could not send your verification email right now. Your registration details have been saved. Please try again.");
     expect(body.code).toBe("email_send_failed");
     expect(JSON.stringify(body)).not.toContain("E_PROVIDER_DOWN");
 
@@ -302,6 +302,39 @@ describe("passwordless email authentication", () => {
 
     mailbox.failWith = null;
     expect((await requestCode(mailbox, email)).status).toBe(200);
+  });
+
+  it("classifies quota, suppressed and not-ready provider codes accurately", async () => {
+    const quotaBox = new Mailbox();
+    const quotaEmail = uniqueEmail("quota");
+    quotaBox.failWith = { code: "E_DAILY_LIMIT_EXCEEDED", message: "daily limit" };
+    const quotaRes = await requestCode(quotaBox, quotaEmail);
+    expect(quotaRes.status).toBe(429);
+    const quotaBody = (await quotaRes.json()) as any;
+    expect(quotaBody.code).toBe("email_rate_limited");
+    expect(quotaBody.retryable).toBe(true);
+    expect(quotaBody.retryAfter).toBe(60);
+    expect(JSON.stringify(quotaBody)).not.toContain("E_DAILY_LIMIT_EXCEEDED");
+
+    const suppressedBox = new Mailbox();
+    const suppressedEmail = uniqueEmail("suppressed");
+    suppressedBox.failWith = { code: "E_RECIPIENT_SUPPRESSED", message: "suppressed" };
+    const suppressedRes = await requestCode(suppressedBox, suppressedEmail);
+    expect(suppressedRes.status).toBe(422);
+    const suppressedBody = (await suppressedRes.json()) as any;
+    expect(suppressedBody.code).toBe("email_recipient_rejected");
+    expect(suppressedBody.retryable).toBe(false);
+    expect(JSON.stringify(suppressedBody)).not.toContain("E_RECIPIENT_SUPPRESSED");
+
+    const notReadyBox = new Mailbox();
+    const notReadyEmail = uniqueEmail("notready");
+    notReadyBox.failWith = { code: "E_EMAIL_SENDING_NOT_READY", message: "not ready" };
+    const notReadyRes = await requestCode(notReadyBox, notReadyEmail);
+    expect(notReadyRes.status).toBe(503);
+    const notReadyBody = (await notReadyRes.json()) as any;
+    expect(notReadyBody.code).toBe("email_unavailable");
+    expect(notReadyBody.retryable).toBe(true);
+    expect(JSON.stringify(notReadyBody)).not.toContain("E_EMAIL_SENDING_NOT_READY");
   });
 
   it("reports a missing EMAIL binding as unavailability", async () => {

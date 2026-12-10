@@ -1,7 +1,8 @@
-// Transactional email via Resend API.
-// RESEND_API_KEY must be set in wrangler vars (see wrangler.jsonc).
+// Transactional email via the Resend API.
+// RESEND_API_KEY is a protected Worker secret, never an ordinary Wrangler var.
 // The sender domain (bigschools.space) must be verified in Resend.
-// Nothing in this module logs message content, codes or links.
+// Nothing in this module logs message content, codes or reset links.
+import type { Env } from "../types";
 
 export const EMAIL_FROM = "welcome@bigschools.space";
 export const EMAIL_FROM_NO_REPLY = "no-reply@bigschools.space";
@@ -35,24 +36,24 @@ type EmailResult = { messageId: string };
 /** Resend API error codes mapped to our DeliveryFailureKind. */
 const RESAND_CODE_TO_KIND: Record<string, string> = {
   EMAIL_SEND_PLAN_RESTRICTED: "plan_restricted",
+  E_RECIPIENT_PLAN_RESTRICTED: "plan_restricted",
   EMAIL_SENDER_NOT_VERIFIED: "configuration",
   EMAIL_SENDER_DOMAIN_NOT_VERIFIED: "configuration",
   EMAIL_RATE_LIMIT: "rate_limited",
+  E_DAILY_LIMIT_EXCEEDED: "rate_limited",
   EMAIL_INTERNAL_ERROR: "unavailable",
+  E_EMAIL_SENDING_NOT_READY: "unavailable",
   EMAIL_RECIPIENT_INVALID: "recipient",
+  E_RECIPIENT_INVALID: "recipient",
+  E_RECIPIENT_SUPPRESSED: "recipient",
 };
 
-/** Classifies a Resend API failure into our DeliveryFailureKind without exposing payload. */
+/** Classifies a send failure into our DeliveryFailureKind without exposing payload. */
 export function classifyResendFailure(error: unknown): string {
   if (!(error instanceof EmailDeliveryError)) return "rejected";
   const code = error.code;
-  if (code === "EMAIL_SEND_PLAN_RESTRICTED") return "plan_restricted";
-  if (code === "EMAIL_SENDER_NOT_VERIFIED" || code === "EMAIL_SENDER_DOMAIN_NOT_VERIFIED")
-    return "configuration";
-  if (code === "EMAIL_RATE_LIMIT") return "rate_limited";
-  if (code === "EMAIL_INTERNAL_ERROR") return "unavailable";
-  if (code === "EMAIL_RECIPIENT_INVALID") return "recipient";
-  return "rejected";
+  if (code === "email_unavailable") return "unavailable";
+  return RESAND_CODE_TO_KIND[code] || "rejected";
 }
 
 /** Whether retrying (without any platform change) can plausibly succeed. */
@@ -60,39 +61,74 @@ export function isRetryableDeliveryFailure(kind: string): boolean {
   return kind === "quota" || kind === "rate_limited" || kind === "unavailable" || kind === "rejected";
 }
 
-/** Makes the HTTP call to Resend API. */
-async function resendSend(to: string, from: string, subject: string, html: string, text: string): Promise<{ messageId: string }> {
-  const authHeader = "RESEND_API_KEY" in process.env
-    ? process.env.RESEND_API_KEY || ""
-    : "";
+type OutgoingEmail = {
+  to: string;
+  from: string;
+  subject: string;
+  html: string;
+  text: string;
+  replyTo?: string | null;
+  headers?: Record<string, string>;
+};
 
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authHeader}`,
-    },
-    body: JSON.stringify({
-      from,
-      to,
-      subject,
-      html,
-      text,
-    }),
-  });
-  const data: any = await res.json();
-  if (!res.ok) {
-    const err: any = new EmailDeliveryError(data?.error?.code || "email_send_failed", res.statusText);
-    err.code = data?.error?.code || "email_send_failed";
-    throw err;
+/** Makes the HTTP call to the Resend API using the Worker secret. */
+async function sendViaResend(apiKey: string, message: OutgoingEmail): Promise<EmailResult> {
+  let res: Response;
+  try {
+    res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        from: `${EMAIL_FROM_NAME} <${message.from}>`,
+        to: message.to,
+        subject: message.subject,
+        html: message.html,
+        text: message.text,
+        ...(message.replyTo ? { reply_to: message.replyTo } : {}),
+        ...(message.headers ? { headers: message.headers } : {}),
+      }),
+    });
+  } catch {
+    throw new EmailDeliveryError("email_unavailable", "email provider unreachable");
   }
-  return { messageId: data.id };
+
+  const data: any = await res.json().catch(() => null);
+  if (!res.ok) {
+    const code = data?.error?.code || (res.status === 429 ? "EMAIL_RATE_LIMIT" : "email_send_failed");
+    throw new EmailDeliveryError(code, res.statusText || "email rejected");
+  }
+  return { messageId: data?.id || "" };
 }
 
-/** Delivers an email via the Resend API. */
-async function sendViaResend(to: string, from: string, subject: string, html: string, text: string): Promise<EmailResult> {
-  const result = await resendSend(to, from, subject, html, text);
-  return { messageId: result.messageId };
+/**
+ * Delivers through Resend when the secret is configured. The EMAIL binding is a
+ * local/integration-test transport only; production always uses Resend.
+ */
+async function deliver(env: Env, message: OutgoingEmail): Promise<EmailResult> {
+  if (env.RESEND_API_KEY) return sendViaResend(env.RESEND_API_KEY, message);
+
+  const binding = (env as any).EMAIL;
+  if (binding && typeof binding.send === "function") {
+    try {
+      const result = await binding.send({
+        to: message.to,
+        from: { email: message.from, name: EMAIL_FROM_NAME },
+        subject: message.subject,
+        html: message.html,
+        text: message.text,
+        ...(message.replyTo ? { replyTo: { email: message.replyTo } } : {}),
+        ...(message.headers ? { headers: message.headers } : {}),
+      });
+      return { messageId: result?.messageId || result?.message_id || "" };
+    } catch (error: any) {
+      throw new EmailDeliveryError(error?.code || "email_send_failed", "email rejected");
+    }
+  }
+
+  throw new EmailDeliveryError("email_unavailable", "no email transport configured");
 }
 
 /** Build the email HTML body using the layout function. */
@@ -126,17 +162,17 @@ function buildLayout(opts: { heading: string; bodyHtml: string; preheader: strin
 </html>`;
 }
 
-/** Sends the welcome email for a newly signed-up user. Throws the binding error (with a `.code`) when delivery is rejected. */
-export async function sendWelcomeEmail(to: string, name?: string): Promise<EmailResult> {
+/** Sends the welcome email for a newly signed-up user. */
+export async function sendWelcomeEmail(env: Env, to: string, name?: string): Promise<EmailResult> {
   const greeting = name ? `Hi ${name},` : "Hi,";
   const bodyHtml = `<p style="margin:0 0 12px 0">${escapeHtml(greeting)}</p>
         <p style="margin:0 0 12px 0">Thanks for signing up. You can now set up your school, invite your team and start managing admissions.</p>
         <p style="margin:0;color:${MUTED}">If you did not create this account you can ignore this email.</p>`;
-  return sendViaResend(to, EMAIL_FROM, "Welcome to BIG Schools", buildLayout({ heading: "Welcome to BIG Schools", bodyHtml, preheader: "Your school workspace is ready." }), `Welcome! ${greeting}\n\nThanks for signing up to BIG Schools.`);
+  return deliver(env, { to, from: EMAIL_FROM, subject: "Welcome to BIG Schools", html: buildLayout({ heading: "Welcome to BIG Schools", bodyHtml, preheader: "Your school workspace is ready." }), text: `Welcome! ${greeting}\n\nThanks for signing up to BIG Schools.` });
 }
 
 /** Sends a one-time sign-in code. The code is short-lived, single use and is never logged by this module. */
-export async function sendOtpEmail(opts: { to: string; code: string; name?: string | null; schoolName?: string | null; expiresInMinutes?: number }): Promise<EmailResult> {
+export async function sendOtpEmail(env: Env, opts: { to: string; code: string; name?: string | null; schoolName?: string | null; expiresInMinutes?: number }): Promise<EmailResult> {
   const minutes = opts.expiresInMinutes ?? 10;
   const greeting = opts.name ? `Hi ${opts.name},` : "Hi,";
   const context = opts.schoolName
@@ -149,12 +185,42 @@ export async function sendOtpEmail(opts: { to: string; code: string; name?: stri
         <p style="margin:0 0 12px 0">This code expires in ${minutes} minutes and can only be used once.</p>
         <p style="margin:0;color:${MUTED}">If you did not request it, no action is needed — do not share this code with anyone.</p>`;
 
-  return sendViaResend(opts.to, EMAIL_FROM_NO_REPLY, `Your sign-in code: ${opts.code}`, buildLayout({ heading: "Your sign-in code", bodyHtml, preheader: `Your code expires in ${minutes} minutes.` }), `${greeting}\n\n${opts.schoolName ? `Sign in to ${opts.schoolName} on BIG Schools.` : "Use this code to sign in to BIG Schools."}\n\nYour sign-in code: ${opts.code}\n\nThis code expires in ${minutes} minutes and can only be used once. If you did not request it, ignore this email and do not share the code.`);
+  return deliver(env, { to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: `Your sign-in code: ${opts.code}`, html: buildLayout({ heading: "Your sign-in code", bodyHtml, preheader: `Your code expires in ${minutes} minutes.` }), text: `${greeting}\n\n${opts.schoolName ? `Sign in to ${opts.schoolName} on BIG Schools.` : "Use this code to sign in to BIG Schools."}\n\nYour sign-in code: ${opts.code}\n\nThis code expires in ${minutes} minutes and can only be used once. If you did not request it, ignore this email and do not share the code.` });
+}
+
+/**
+ * Sends the password reset link. The raw token only ever travels to the
+ * recipient; it is never written to logs or stored verbatim.
+ */
+export async function sendPasswordResetEmail(env: Env, opts: {
+  to: string;
+  name?: string | null;
+  resetUrl: string;
+  expiresInMinutes?: number;
+}): Promise<EmailResult> {
+  const minutes = opts.expiresInMinutes ?? 30;
+  const greeting = opts.name ? `Hi ${opts.name},` : "Hi,";
+  const bodyHtml = `<p style="margin:0 0 12px 0">${escapeHtml(greeting)}</p>
+        <p style="margin:0 0 12px 0">You requested a password reset for your BIG SCHOOLS account.</p>
+        <p style="margin:0 0 12px 0">Use the secure link below to create a new password. This link expires after ${minutes} minutes and can only be used once.</p>
+        <p style="margin:0 0 20px 0">
+          <a href="${escapeHtml(opts.resetUrl)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">Reset password</a>
+        </p>
+        <p style="margin:0 0 12px 0;color:${MUTED};word-break:break-all">If the button does not work, paste this link into your browser:<br>${escapeHtml(opts.resetUrl)}</p>
+        <p style="margin:0;color:${MUTED}">If you did not request this change, you can safely ignore this email.</p>`;
+
+  return deliver(env, {
+    to: opts.to,
+    from: EMAIL_FROM_NO_REPLY,
+    subject: "Reset your BIG SCHOOLS password",
+    html: buildLayout({ heading: "Reset your password", bodyHtml, preheader: `This link expires in ${minutes} minutes.` }),
+    text: `${greeting}\n\nYou requested a password reset for your BIG SCHOOLS account.\n\nUse the secure link below to create a new password. This link expires after ${minutes} minutes and can only be used once.\n\n${opts.resetUrl}\n\nIf you did not request this change, you can safely ignore this email.`,
+  });
 }
 
 /** Strips header-breaking characters so user input can never inject headers. */
 export function sanitizeHeader(value: string, max = 300): string {
-  return (value || "").replace(/[\\r\\n\\t]+/g, " ").slice(0, max);
+  return (value || "").replace(/[\r\n\t]+/g, " ").slice(0, max);
 }
 
 /** Code block HTML for sign-in codes. */
@@ -166,7 +232,7 @@ function codeBlock(code: string): string {
 }
 
 /** Sends a message from a school's departmental identity (for example admissions.cleverbrains@bigschools.space) with an optional Reply-To and explicit threading headers. */
-export async function sendDepartmentEmail(opts: {
+export async function sendDepartmentEmail(env: Env, opts: {
   to: string;
   from: { email: string; name: string };
   replyTo?: string | null;
@@ -184,11 +250,19 @@ export async function sendDepartmentEmail(opts: {
     .split(/\n{2,}/)
     .map((p) => `<p style="margin:0 0 12px 0">${escapeHtml(p)}</p>`)
     .join("\n");
-  return sendViaResend(opts.to, opts.from.email, subject, buildLayout({ heading: subject, bodyHtml, preheader: subject }), opts.text);
+  return deliver(env, {
+    to: opts.to,
+    from: opts.from.email,
+    subject,
+    html: buildLayout({ heading: subject, bodyHtml, preheader: subject }),
+    text: opts.text,
+    replyTo: opts.replyTo || null,
+    headers,
+  });
 }
 
 /** Delivers a staff invitation with the one-time acceptance link. */
-export async function sendInvitationEmail(opts: {
+export async function sendInvitationEmail(env: Env, opts: {
   to: string;
   schoolName?: string | null;
   inviterName?: string | null;
@@ -213,7 +287,7 @@ export async function sendInvitationEmail(opts: {
         <p style="margin:0 0 12px 0;color:${MUTED};word-break:break-all">If the button does not work, paste this link into your browser:<br>${escapeHtml(opts.acceptUrl)}</p>
         ${expiry}`;
 
-  return sendViaResend(opts.to, EMAIL_FROM_NO_REPLY, `Invitation to join ${school} on BIG Schools`, buildLayout({ heading: "You have been invited", bodyHtml, preheader: `Join ${school} on BIG Schools.` }), `${opts.inviterName ? `${opts.inviterName} invited you` : "You have been invited"} to join ${school} on BIG Schools${opts.roleName ? ` as ${opts.roleName}` : ""}.\n\nAccept your invitation: ${opts.acceptUrl}\n${opts.expiresAt ? `\nThis invitation expires on ${new Date(opts.expiresAt).toUTCString()}.` : ""}`);
+  return deliver(env, { to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: `Invitation to join ${school} on BIG Schools`, html: buildLayout({ heading: "You have been invited", bodyHtml, preheader: `Join ${school} on BIG Schools.` }), text: `${opts.inviterName ? `${opts.inviterName} invited you` : "You have been invited"} to join ${school} on BIG Schools${opts.roleName ? ` as ${opts.roleName}` : ""}.\n\nAccept your invitation: ${opts.acceptUrl}\n${opts.expiresAt ? `\nThis invitation expires on ${new Date(opts.expiresAt).toUTCString()}.` : ""}` });
 }
 
 /** @deprecated Use classifyResendFailure instead. */

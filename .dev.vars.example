@@ -1,0 +1,4 @@
+JWT_SECRET=
+ENVIRONMENT=development
+# Set locally to exercise real Resend delivery; production uses `wrangler secret put`.
+RESEND_API_KEY=

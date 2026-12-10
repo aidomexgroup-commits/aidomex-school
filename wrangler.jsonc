@@ -41,8 +41,6 @@
     "ENVIRONMENT": "production",
     "JWT_ISSUER": "bigschools",
     // Base URL used in transactional email links (invitations).
-    "APP_URL": "https://bigschools.space",
-    // Resend API key for transactional email delivery
-    "RESEND_API_KEY": "re_RY27PDeZ_e7qXNcDaTxVTb31mVJZ1BRdd"
+    "APP_URL": "https://bigschools.space"
   }
 }

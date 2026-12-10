@@ -102,7 +102,7 @@ function appUrl(env: Env): string {
 async function dispatchNotification(env: Env, body: any): Promise<void> {
   switch (body?.type) {
     case "staff_invitation":
-      await sendInvitationEmail({
+      await sendInvitationEmail(env, {
         to: body.email,
         schoolName: body.schoolName,
         inviterName: body.inviterName,
@@ -112,7 +112,7 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
       });
       return;
     case "welcome":
-      await sendWelcomeEmail(body.email, body.name);
+      await sendWelcomeEmail(env, body.email, body.name);
       return;
     case "school_email_received": {
       // A departmental mailbox received a message: tell the people responsible
@@ -125,7 +125,7 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
       if (!address || !address.department_id) return;
       const recipients = await departmentNotifyEmails(env.DB, body.tenantId, address.department_id);
       for (const recipient of recipients.slice(0, 5)) {
-        await sendDepartmentEmail({
+        await sendDepartmentEmail(env, {
           to: recipient,
           from: { email: address.address, name: address.display_name || "BIG Schools" },
           replyTo: address.address,

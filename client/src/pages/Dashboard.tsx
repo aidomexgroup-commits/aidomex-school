@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../lib/api";
+import Icon from "../components/home/Icon";
 import StatCard from "../components/ui/StatCard";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
@@ -24,10 +25,10 @@ export default function Dashboard() {
       </div>
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Students" value={students.length} hint="Enrolled learners" />
-        <StatCard label="Invoices" value={invoiceCount} hint="Issued invoices" />
-        <StatCard label="Attendance" value="—" hint="Today's register" />
-        <StatCard label="Status" value="Active" hint="Subscription state" />
+        <StatCard label="Students" value={students.length} hint="Enrolled learners" icon={<Icon name="graduationCap" className="h-5 w-5" />} />
+        <StatCard label="Invoices" value={invoiceCount} hint="Issued invoices" icon={<Icon name="wallet" className="h-5 w-5" />} />
+        <StatCard label="Attendance" value="—" hint="Today's register" icon={<Icon name="calendarCheck" className="h-5 w-5" />} />
+        <StatCard label="Status" value="Active" hint="Subscription state" icon={<Icon name="check" className="h-5 w-5" />} />
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">

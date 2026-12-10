@@ -10,11 +10,12 @@ export async function resolveTenant(c: Context<{ Bindings: Env; Variables: AppVa
   if (parts.length >= 3) {
     slug = parts[0];
   }
-  // dev/override: only honour explicit slug overrides outside production
-  const isProd = c.env.ENVIRONMENT === "production";
-  const headerSlug = isProd ? null : c.req.header("x-tenant-slug");
+  // Explicit tenant selection is always honoured. It is safe in production because
+  // authMiddleware still verifies an active membership for the authenticated user
+  // before any tenant-scoped data is returned; an outsider cannot read another tenant.
+  const headerSlug = c.req.header("x-tenant-slug");
   if (headerSlug) slug = headerSlug;
-  const querySlug = isProd ? null : c.req.query("tenant");
+  const querySlug = c.env.ENVIRONMENT === "production" ? undefined : c.req.query("tenant");
   if (querySlug) slug = querySlug;
 
   if (!slug || slug === "www" || slug === "api" || slug === "admin") {

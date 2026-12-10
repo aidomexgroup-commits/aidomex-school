@@ -5,10 +5,10 @@ export default function BrandLogo({ size = "md", tone = "brand" }: { size?: "sm"
   return (
     <div className="flex items-center gap-2">
       <div className="w-9 h-9 rounded-xl bg-brand flex items-center justify-center text-white font-bold shadow-sm">
-        A
+        B
       </div>
       <div className="leading-tight">
-        <div className={`${text} font-bold ${titleColor}`}>AIDOMEX</div>
+        <div className={`${text} font-bold ${titleColor}`}>BIG SCHOOLS</div>
         <div className={`text-[10px] uppercase tracking-widest ${subColor}`}>The Complete School Operating System</div>
       </div>
     </div>

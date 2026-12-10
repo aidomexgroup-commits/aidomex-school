@@ -18,6 +18,13 @@ export default defineConfig(async () => {
     ],
     test: {
       include: ["test/integration/**/*.test.ts"],
+      // Workerd cold starts and the full migration set can exceed the 5s
+      // default on slower CI machines; keep tests strict but realistic.
+      testTimeout: 30000,
+      // Each file boots its own workerd isolate and applies the full migration
+      // history. Running files sequentially avoids cross-isolate contention that
+      // produced spurious timeouts on constrained machines.
+      fileParallelism: false,
       setupFiles: ["./test/apply-migrations.ts"],
     },
   };

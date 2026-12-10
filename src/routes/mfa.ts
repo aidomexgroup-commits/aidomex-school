@@ -58,7 +58,7 @@ app.post("/enroll", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const secret = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
   await run(c.env.DB, "UPDATE platform_users SET mfa_secret=?, mfa_enabled=0 WHERE id=?", [secret, user.id]);
-  const issuer = "AIDOMEX";
+  const issuer = "BIG SCHOOLS";
   const otpauth = `otpauth://totp/${issuer}:${user.email}?secret=${secret}&issuer=${issuer}&digits=6&period=30`;
   return c.json({ secret, otpauth });
 });

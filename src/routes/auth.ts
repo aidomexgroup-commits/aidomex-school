@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { hashPassword, verifyPassword, signToken } from "../lib/auth";
-import { hashToken } from "../lib/workforce";
+import { hashToken, randomToken } from "../lib/workforce";
 import { roleMembershipRole } from "../lib/permissions";
 import { audit } from "../lib/audit";
-import { sendOtpEmail, EmailDeliveryError, classifyResendFailure } from "../lib/email";
+import { sendOtpEmail, sendPasswordResetEmail, EmailDeliveryError, classifyResendFailure } from "../lib/email";
 import { provisionSchoolEmail } from "../lib/school-email";
 import { createSession, revokeSession, SESSION_TTL_SECONDS } from "../lib/session";
 import {
@@ -36,6 +36,14 @@ const UNUSABLE_PASSWORD_HASH = "!passwordless";
 
 function otpSecret(env: Env): string {
   return env.JWT_SECRET;
+}
+
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const PASSWORD_RESET_REQUESTS_PER_HOUR = 5;
+const PASSWORD_RESET_IP_PER_HOUR = 20;
+
+function appUrl(env: Env): string {
+  return (env.APP_URL || "https://bigschools.space").replace(/\/$/, "");
 }
 
 function retryAfter(c: any, seconds: number, message: string) {
@@ -141,32 +149,263 @@ const loginSchema = z.object({
   tenantSlug: z.string().optional(),
 });
 
+// A single, deliberately generic message: it must not reveal whether the email
+// exists, whether the account is passwordless, or which part failed.
+const INVALID_LOGIN_MESSAGE =
+  "Unable to sign in with those details. Check your credentials or reset your password.";
+const ACCOUNT_UNAVAILABLE_MESSAGE =
+  "This account is not available. Please contact your school administrator.";
+
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "invalid input" }, 400);
-  const { email, password, tenantSlug } = parsed.data;
 
-  const user = await first<any>(c.env.DB, "SELECT id, email, password_hash, full_name, is_platform_admin FROM platform_users WHERE email = ?", [email]);
-  if (!user) return c.json({ error: "invalid credentials" }, 401);
-  const ok = await verifyPassword(password, user.password_hash);
-  if (!ok) return c.json({ error: "invalid credentials" }, 401);
+  const email = normalizeEmail(parsed.data.email);
+  const { password, tenantSlug } = parsed.data;
+
+  const user = await first<any>(
+    c.env.DB,
+    "SELECT id, email, password_hash, full_name, is_platform_admin, status FROM platform_users WHERE lower(email) = ?",
+    [email],
+  );
+  if (!user) return c.json({ error: INVALID_LOGIN_MESSAGE, code: "invalid_credentials" }, 401);
+  if (user.status && user.status !== "active") {
+    return c.json({ error: ACCOUNT_UNAVAILABLE_MESSAGE, code: "account_unavailable" }, 403);
+  }
+
+  // Passwordless accounts carry a sentinel that can never verify. They must use
+  // an email code or complete a password reset before password sign-in works.
+  const ok = user.password_hash?.startsWith("pbkdf2$")
+    ? await verifyPassword(password, user.password_hash)
+    : false;
+  if (!ok) return c.json({ error: INVALID_LOGIN_MESSAGE, code: "invalid_credentials" }, 401);
 
   let tenantSlugFinal: string | null = tenantSlug || null;
   if (!user.is_platform_admin) {
-    // resolve from membership if not provided
-    if (!tenantSlugFinal) {
-      const m = await first<any>(c.env.DB, "SELECT t.slug FROM memberships m JOIN tenants t ON t.id=m.tenant_id WHERE m.user_id=? AND m.status='active' LIMIT 1", [user.id]);
-      if (m) tenantSlugFinal = m.slug;
+    // Resolve from an active membership when no slug was supplied.
+    const m = await first<any>(
+      c.env.DB,
+      `SELECT t.slug FROM memberships m
+         JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.user_id = ? AND m.status = 'active' AND t.status != 'suspended'
+        ORDER BY m.created_at LIMIT 1`,
+      [user.id],
+    );
+    if (tenantSlugFinal) {
+      if (!m && !user.is_platform_admin) {
+        // Still allow sign-in so the user can reach the workspace selector, but
+        // never attach them to a tenant they do not belong to.
+        tenantSlugFinal = null;
+      }
+    } else if (m) {
+      tenantSlugFinal = m.slug;
     }
   }
 
-  const token = await signToken(c.env, {
-    sub: user.id, email: user.email, name: user.full_name,
-    platformAdmin: !!user.is_platform_admin, tenantId: tenantSlugFinal,
-  }, "7d");
-  await run(c.env.DB, "UPDATE platform_users SET last_login_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
-  return c.json({ user: { id: user.id, email: user.email, name: user.full_name, platformAdmin: !!user.is_platform_admin }, tenantSlug: tenantSlugFinal, token });
+  const session = await createSession(
+    c.env,
+    {
+      id: user.id,
+      email: user.email,
+      fullName: user.full_name,
+      isPlatformAdmin: !!user.is_platform_admin,
+    },
+    { tenantSlug: tenantSlugFinal, request: c.req.raw },
+  );
+  await run(c.env.DB, "UPDATE platform_users SET last_login_at = ? WHERE id = ?", [
+    new Date().toISOString(),
+    user.id,
+  ]);
+  await recordAuthEvent(c.env.DB, {
+    event: "password_sign_in",
+    userId: user.id,
+    emailHash: await hashIdentifier(otpSecret(c.env), "email", email),
+  });
+
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    token: session.token,
+    expiresAt: session.expiresAt,
+    expiresInSeconds: SESSION_TTL_SECONDS,
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.full_name,
+      platformAdmin: !!user.is_platform_admin,
+    },
+    tenantSlug: tenantSlugFinal,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Password recovery
+// ---------------------------------------------------------------------------
+
+const forgotPasswordSchema = z.object({ email: z.string().email().max(254) });
+
+/**
+ * Starts a password reset. The response is always the same generic message so
+ * the endpoint cannot be used to enumerate registered addresses.
+ */
+app.post("/forgot-password", async (c) => {
+  const parsed = forgotPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+
+  const email = normalizeEmail(parsed.data.email);
+  const secret = otpSecret(c.env);
+  const emailHash = await hashIdentifier(secret, "email", email);
+  const ipHash = await hashIdentifier(secret, "ip", clientIp(c.req.raw));
+
+  const ipLimit = await rateLimit(
+    c.env.DB,
+    `reset:req:ip:${ipHash}`,
+    PASSWORD_RESET_IP_PER_HOUR,
+    60 * 60 * 1000,
+  );
+  if (!ipLimit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "password_reset_rate_limited", ipHash });
+    return retryAfter(c, ipLimit.retryAfterSeconds, "too many requests");
+  }
+  const emailLimit = await rateLimit(
+    c.env.DB,
+    `reset:req:email:${emailHash}`,
+    PASSWORD_RESET_REQUESTS_PER_HOUR,
+    60 * 60 * 1000,
+  );
+  if (!emailLimit.allowed) {
+    await recordAuthEvent(c.env.DB, { event: "password_reset_rate_limited", emailHash, ipHash });
+    return retryAfter(c, emailLimit.retryAfterSeconds, "too many requests");
+  }
+
+  const generic = {
+    ok: true,
+    message: "If an account exists for this email address, password reset instructions will be sent.",
+  };
+
+  const user = await first<any>(
+    c.env.DB,
+    "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
+    [email],
+  );
+
+  if (user && (!user.status || user.status === "active")) {
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString();
+    const token = randomToken();
+    const tokenHash = await hashToken(token);
+
+    // Only the newest link should work: supersede any outstanding tokens.
+    await run(
+      c.env.DB,
+      "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+      [now, user.id],
+    );
+    await run(
+      c.env.DB,
+      `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at, requested_ip_hash)
+       VALUES (?,?,?,?,?,?)`,
+      [newId("prt"), user.id, tokenHash, expiresAt, now, ipHash],
+    );
+
+    const resetUrl = `${appUrl(c.env)}/reset-password?token=${encodeURIComponent(token)}`;
+    try {
+      await sendPasswordResetEmail(c.env, {
+        to: user.email,
+        name: user.full_name,
+        resetUrl,
+        expiresInMinutes: PASSWORD_RESET_TTL_MS / 60000,
+      });
+    } catch (error) {
+      // Never leak provider detail or the token; the generic response stands.
+      const reason = error instanceof EmailDeliveryError ? error.code : "email_send_failed";
+      console.error("password reset email delivery failed", { code: reason });
+    }
+    await recordAuthEvent(c.env.DB, { event: "password_reset_requested", userId: user.id, emailHash, ipHash });
+  }
+
+  c.header("Cache-Control", "no-store");
+  return c.json(generic);
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().min(20).max(200),
+  password: z.string().min(8).max(200),
+});
+
+/**
+ * Completes a password reset. The token is single use and short lived; the new
+ * password is hashed with the same PBKDF2 implementation as every other login.
+ */
+app.post("/reset-password", async (c) => {
+  const parsed = resetPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+
+  const ipHash = await hashIdentifier(otpSecret(c.env), "ip", clientIp(c.req.raw));
+  const attemptLimit = await rateLimit(c.env.DB, `reset:submit:ip:${ipHash}`, 30, 15 * 60 * 1000);
+  if (!attemptLimit.allowed) {
+    return retryAfter(c, attemptLimit.retryAfterSeconds, "too many attempts");
+  }
+
+  const tokenHash = await hashToken(parsed.data.token);
+  const row = await first<any>(
+    c.env.DB,
+    "SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = ?",
+    [tokenHash],
+  );
+  if (!row || row.used_at) {
+    return c.json(
+      { error: "This password reset link is invalid or has already been used.", code: "invalid_token" },
+      400,
+    );
+  }
+  if (Date.parse(row.expires_at) <= Date.now()) {
+    return c.json(
+      { error: "This password reset link has expired. Please request a new one.", code: "expired_token" },
+      400,
+    );
+  }
+
+  const now = new Date().toISOString();
+  // Atomic single-use claim: the first request to flip used_at wins.
+  const consumed = await run(
+    c.env.DB,
+    "UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL",
+    [now, row.id],
+  );
+  if (!consumed.meta || consumed.meta.changes === 0) {
+    return c.json(
+      { error: "This password reset link is invalid or has already been used.", code: "invalid_token" },
+      400,
+    );
+  }
+
+  const passwordHash = await hashPassword(parsed.data.password);
+  await run(
+    c.env.DB,
+    "UPDATE platform_users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?",
+    [passwordHash, now, row.user_id],
+  );
+  // A reset invalidates every existing session for the account.
+  await run(c.env.DB, "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [
+    now,
+    row.user_id,
+  ]);
+  await recordAuthEvent(c.env.DB, { event: "password_reset_completed", userId: row.user_id, ipHash });
+  await audit(c.env, {
+    tenantId: null,
+    actorUserId: row.user_id,
+    action: "auth.password_reset",
+    targetType: "platform_user",
+    targetId: row.user_id,
+    metadata: {},
+  });
+
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    ok: true,
+    message: "Your password has been updated. You can now sign in with your new password.",
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -318,7 +557,7 @@ app.post("/otp/request", async (c) => {
   );
 
   try {
-    await sendOtpEmail({
+    await sendOtpEmail(c.env, {
       to: email,
       code,
       name: user?.full_name || null,

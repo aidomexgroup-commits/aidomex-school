@@ -44,8 +44,8 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 
 function secretKey(env: Env): Uint8Array {
-  const s = env.JWT_SECRET || "dev-secret-change-me";
-  return new TextEncoder().encode(s);
+  if (!env.JWT_SECRET) throw new Error("JWT_SECRET is not configured");
+  return new TextEncoder().encode(env.JWT_SECRET);
 }
 
 export async function signToken(env: Env, payload: Record<string, any>, expiresIn = "7d"): Promise<string> {

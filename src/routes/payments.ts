@@ -14,10 +14,24 @@ app.post("/webhook/:provider", async (c) => {
   let payload: any;
   try { payload = JSON.parse(raw); } catch { return c.json({ error: "invalid json" }, 400); }
 
-  // Provider signature verification placeholder
-  const sig = c.req.header("x-webhook-signature") || "";
-  // TODO: verify HMAC signature per provider. For now require non-empty sig in production.
-  if (c.env.ENVIRONMENT === "production" && !sig) return c.json({ error: "missing signature" }, 401);
+  // Provider signature verification: HMAC-SHA256 over the raw body. Fails closed
+  // when the secret is not configured, so an unsigned payload is never trusted.
+  const signingSecret = c.env.PAYMENT_WEBHOOK_SECRET;
+  const sig = (c.req.header("x-webhook-signature") || "").replace(/^sha256=/i, "").trim();
+  if (!signingSecret) return c.json({ error: "webhook not configured" }, 503);
+  if (!sig) return c.json({ error: "missing signature" }, 401);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(signingSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
+  const expected = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let diff = sig.length === expected.length ? 0 : 1;
+  for (let i = 0; i < expected.length; i++) diff |= (sig.charCodeAt(i) || 0) ^ expected.charCodeAt(i);
+  if (diff !== 0) return c.json({ error: "invalid signature" }, 401);
 
   // Idempotency: provider event id
   const eventId = payload?.eventId || payload?.id || crypto.randomUUID();
@@ -39,7 +53,7 @@ app.post("/webhook/:provider", async (c) => {
   const intentId = payload?.intentId || null;
 
   await run(c.env.DB, "INSERT INTO provider_transactions (id, tenant_id, payment_intent_id, provider, provider_event_id, amount, currency, status, raw_payload, verified) VALUES (?,?,?,?,?,?,?,?,?,?)",
-    [newId("ptx"), tenantId, intentId, provider, eventId, amount, currency, status, raw, sig ? 1 : 0]);
+    [newId("ptx"), tenantId, intentId, provider, eventId, amount, currency, status, raw, 1]);
 
   // If successful and intent linked, post ledger + receipt + update invoice
   if (status === "successful" && intentId) {

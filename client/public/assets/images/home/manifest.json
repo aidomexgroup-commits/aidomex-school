@@ -1,0 +1,549 @@
+{
+  "domain": "bigschools.space",
+  "collection": "homepage",
+  "count": 19,
+  "retrieved": "2026-12-09",
+  "license": "Unsplash License (https://unsplash.com/license)",
+  "note": "All photographs are free Unsplash License images; no Unsplash+ assets are used.",
+  "images": [
+    {
+      "slug": "hero-classroom-nigeria",
+      "section": "hero",
+      "files": [
+        "/assets/images/home/hero-classroom-nigeria-480.webp",
+        "/assets/images/home/hero-classroom-nigeria-768.webp",
+        "/assets/images/home/hero-classroom-nigeria-1280.webp",
+        "/assets/images/home/hero-classroom-nigeria-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1282",
+      "alt": "A Nigerian teacher speaking with secondary school learners in a bright classroom",
+      "source": "https://unsplash.com/photos/VC6MGt9ZoBA",
+      "cdnUrl": "https://images.unsplash.com/VC6MGt9ZoBA",
+      "photographer": "Emmanuel Ikwuegbu",
+      "photographerUrl": "https://unsplash.com/@emmages",
+      "location": "Port Harcourt, Nigeria",
+      "description": "Port Harcourt, Rivers State, Nigeria - 23rd June 2021: A non-profit organization visits the Community Secondary School in Oginigba Community, Port Harcourt for an educational charity donation event.",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "admin-collaboration",
+      "section": "pillar-operations",
+      "files": [
+        "/assets/images/home/admin-collaboration-480.webp",
+        "/assets/images/home/admin-collaboration-768.webp",
+        "/assets/images/home/admin-collaboration-1280.webp",
+        "/assets/images/home/admin-collaboration-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "Two school administrators reviewing records together at a laptop",
+      "source": "https://unsplash.com/photos/IgUR1iX0mqM",
+      "cdnUrl": "https://images.unsplash.com/IgUR1iX0mqM",
+      "photographer": "X",
+      "photographerUrl": "https://unsplash.com/@disruptxn",
+      "location": "Lagos, Nigeria",
+      "description": "Code review @ NESA by Makers || Victor x Temilola",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "early-years-ghana",
+      "section": "pillar-teaching",
+      "files": [
+        "/assets/images/home/early-years-ghana-480.webp",
+        "/assets/images/home/early-years-ghana-768.webp",
+        "/assets/images/home/early-years-ghana-1280.webp",
+        "/assets/images/home/early-years-ghana-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "An African teacher guiding young learners through a drawing activity",
+      "source": "https://unsplash.com/photos/kPkRpy6pIIg",
+      "cdnUrl": "https://images.unsplash.com/kPkRpy6pIIg",
+      "photographer": "Rewired Digital",
+      "photographerUrl": "https://unsplash.com/@rewired41",
+      "location": "Silverleaf school, Kampala, Uganda",
+      "description": "Download this free HD photo of education, teaching, kindergarten, and child development in Kampala, Uganda by Rewired Digital (@rewired41)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "school-owner",
+      "section": "role-owner",
+      "files": [
+        "/assets/images/home/school-owner-420.webp",
+        "/assets/images/home/school-owner-640.webp",
+        "/assets/images/home/school-owner-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "A confident African school proprietor in a teal polo shirt",
+      "source": "https://unsplash.com/photos/xojv9KpkV4A",
+      "cdnUrl": "https://images.unsplash.com/xojv9KpkV4A",
+      "photographer": "Rewired Digital",
+      "photographerUrl": "https://unsplash.com/@rewired41",
+      "location": "Silverleaf school, Kampala, Uganda",
+      "description": "Download this free HD photo of education, teacher, watch, and entrepreneur in Kampala, Uganda by Rewired Digital (@rewired41)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "head-teacher",
+      "section": "role-head-teacher",
+      "files": [
+        "/assets/images/home/head-teacher-420.webp",
+        "/assets/images/home/head-teacher-640.webp",
+        "/assets/images/home/head-teacher-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "An African head teacher smiling with arms folded in her office",
+      "source": "https://unsplash.com/photos/lFntEHwQvi4",
+      "cdnUrl": "https://images.unsplash.com/lFntEHwQvi4",
+      "photographer": "Christina @ wocintechchat.com M",
+      "photographerUrl": "https://unsplash.com/@wocintechchat",
+      "location": "",
+      "description": "Download this free HD photo of work, white, engineer, and software engineer by Christina @ wocintechchat.com M (@wocintechchat)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "teacher-classroom",
+      "section": "role-teacher",
+      "files": [
+        "/assets/images/home/teacher-classroom-480.webp",
+        "/assets/images/home/teacher-classroom-768.webp",
+        "/assets/images/home/teacher-classroom-1280.webp",
+        "/assets/images/home/teacher-classroom-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1281",
+      "alt": "A teacher explaining geometry at a chalkboard",
+      "source": "https://unsplash.com/photos/0XVJ5iMtRrQ",
+      "cdnUrl": "https://images.unsplash.com/0XVJ5iMtRrQ",
+      "photographer": "Zach Wear",
+      "photographerUrl": "https://unsplash.com/@zachwear",
+      "location": "",
+      "description": "Download this free HD photo of people, school, teacher, and africa by Zach Wear (@zachwear)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "digital-learning",
+      "section": "role-bursar",
+      "files": [
+        "/assets/images/home/digital-learning-480.webp",
+        "/assets/images/home/digital-learning-768.webp",
+        "/assets/images/home/digital-learning-1280.webp",
+        "/assets/images/home/digital-learning-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "Close-up of hands working on a laptop keyboard",
+      "source": "https://unsplash.com/photos/BVr3XaBiWLU",
+      "cdnUrl": "https://images.unsplash.com/BVr3XaBiWLU",
+      "photographer": "X",
+      "photographerUrl": "https://unsplash.com/@disruptxn",
+      "location": "Yaba, Lagos, Nigeria",
+      "description": "Having a code mentor when learning to code can speed up your learning process significantly.",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "mother-daughter",
+      "section": "role-parent",
+      "files": [
+        "/assets/images/home/mother-daughter-420.webp",
+        "/assets/images/home/mother-daughter-640.webp",
+        "/assets/images/home/mother-daughter-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "A mother holding her daughter close outside their home in Abuja",
+      "source": "https://unsplash.com/photos/JHvu_SuaaKU",
+      "cdnUrl": "https://images.unsplash.com/JHvu_SuaaKU",
+      "photographer": "Muhammad-Taha Ibrahim",
+      "photographerUrl": "https://unsplash.com/@planeteelevene",
+      "location": "Abuja, Nigeria",
+      "description": "Download this free HD photo of portrait, family, community, and outdoors in Abuja, Nigeria by Muhammad-Taha Ibrahim (@planeteelevene)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "learner-portrait",
+      "section": "role-learner",
+      "files": [
+        "/assets/images/home/learner-portrait-420.webp",
+        "/assets/images/home/learner-portrait-640.webp",
+        "/assets/images/home/learner-portrait-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "A smiling Ghanaian schoolboy giving a peace sign",
+      "source": "https://unsplash.com/photos/x6QwI1GxbNg",
+      "cdnUrl": "https://images.unsplash.com/x6QwI1GxbNg",
+      "photographer": "David Geneugelijk",
+      "photographerUrl": "https://unsplash.com/@davidgeneugelijk",
+      "location": "Accra, Ghana",
+      "description": "Ghanaian boy smiling.",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "pupils-closeup",
+      "section": "role-admissions",
+      "files": [
+        "/assets/images/home/pupils-closeup-480.webp",
+        "/assets/images/home/pupils-closeup-768.webp",
+        "/assets/images/home/pupils-closeup-1280.webp",
+        "/assets/images/home/pupils-closeup-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1272",
+      "alt": "Primary school pupils in green and yellow uniforms",
+      "source": "https://unsplash.com/photos/AmKMFcROG9o",
+      "cdnUrl": "https://images.unsplash.com/AmKMFcROG9o",
+      "photographer": "Abubakar Balogun",
+      "photographerUrl": "https://unsplash.com/@abubalo",
+      "location": "Nigeria",
+      "description": "Download this free HD photo of girl, people, outdoor, and school in Nigeria by Abubakar Balogun (@abubalo)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "tech-learner",
+      "section": "role-platform-admin",
+      "files": [
+        "/assets/images/home/tech-learner-420.webp",
+        "/assets/images/home/tech-learner-640.webp",
+        "/assets/images/home/tech-learner-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "A young African technologist holding a laptop",
+      "source": "https://unsplash.com/photos/DeqswsZEO3Y",
+      "cdnUrl": "https://images.unsplash.com/DeqswsZEO3Y",
+      "photographer": "Seth Ebenezer Tetteh",
+      "photographerUrl": "https://unsplash.com/@setmultimedia",
+      "location": "",
+      "description": "Black COllege student holding laptop",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "classroom-wide",
+      "section": "curriculum-main",
+      "files": [
+        "/assets/images/home/classroom-wide-480.webp",
+        "/assets/images/home/classroom-wide-768.webp",
+        "/assets/images/home/classroom-wide-1280.webp",
+        "/assets/images/home/classroom-wide-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1080",
+      "alt": "Learners concentrating at their desks in a sunlit classroom",
+      "source": "https://unsplash.com/photos/jEEYZsaxbH4",
+      "cdnUrl": "https://images.unsplash.com/jEEYZsaxbH4",
+      "photographer": "Doug Linstedt",
+      "photographerUrl": "https://unsplash.com/@douglinstedt",
+      "location": "Lagos, Nigeria",
+      "description": "Download this free HD photo of education, classroom, study, and learning in Nigeria by Doug Linstedt (@douglinstedt)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "learners-drawing",
+      "section": "curriculum-skills",
+      "files": [
+        "/assets/images/home/learners-drawing-480.webp",
+        "/assets/images/home/learners-drawing-768.webp",
+        "/assets/images/home/learners-drawing-1280.webp",
+        "/assets/images/home/learners-drawing-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "Children drawing and colouring together at a table",
+      "source": "https://unsplash.com/photos/sCrGzq9Ocag",
+      "cdnUrl": "https://images.unsplash.com/sCrGzq9Ocag",
+      "photographer": "Oscar Omondi",
+      "photographerUrl": "https://unsplash.com/@xodusdigitals",
+      "location": "Mwingi, Kenya",
+      "description": "Download this free HD photo of education, school, classroom, and learning in Mwingi, Kenya by Oscar Omondi (@xodusdigitals)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "teacher-one-to-one",
+      "section": "curriculum-support",
+      "files": [
+        "/assets/images/home/teacher-one-to-one-480.webp",
+        "/assets/images/home/teacher-one-to-one-768.webp",
+        "/assets/images/home/teacher-one-to-one-1280.webp",
+        "/assets/images/home/teacher-one-to-one-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "A teacher helping a pupil work through an exercise book",
+      "source": "https://unsplash.com/photos/Ix-axXotEg0",
+      "cdnUrl": "https://images.unsplash.com/Ix-axXotEg0",
+      "photographer": "Storyzangu Hub",
+      "photographerUrl": "https://unsplash.com/@storyzangu_hub",
+      "location": "",
+      "description": "Download this free HD photo by Storyzangu Hub (@storyzangu_hub)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "school-community",
+      "section": "multi-school",
+      "files": [
+        "/assets/images/home/school-community-480.webp",
+        "/assets/images/home/school-community-768.webp",
+        "/assets/images/home/school-community-1280.webp",
+        "/assets/images/home/school-community-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1282",
+      "alt": "Secondary school students in uniform together on campus",
+      "source": "https://unsplash.com/photos/m4h6qtdogMk",
+      "cdnUrl": "https://images.unsplash.com/m4h6qtdogMk",
+      "photographer": "Emmanuel Ikwuegbu",
+      "photographerUrl": "https://unsplash.com/@emmages",
+      "location": "Port Harcourt, Nigeria",
+      "description": "Port Harcourt, Rivers State, Nigeria - 23rd June 2021: A non-profit organization visits the Community Secondary School in Oginigba Community, Port Harcourt for an educational charity donation event.",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "parent-child",
+      "section": "parents",
+      "files": [
+        "/assets/images/home/parent-child-420.webp",
+        "/assets/images/home/parent-child-640.webp",
+        "/assets/images/home/parent-child-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "A parent and child in white shirts against a warm yellow wall",
+      "source": "https://unsplash.com/photos/j3WUPg7koAA",
+      "cdnUrl": "https://images.unsplash.com/j3WUPg7koAA",
+      "photographer": "Lisa Marie Theck",
+      "photographerUrl": "https://unsplash.com/@lisa_marie_theck",
+      "location": "Uganda",
+      "description": "Ugandan mother and daughter studio shoot",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "after-school",
+      "section": "parents-portfolio",
+      "files": [
+        "/assets/images/home/after-school-420.webp",
+        "/assets/images/home/after-school-640.webp",
+        "/assets/images/home/after-school-960.webp"
+      ],
+      "widths": [
+        420,
+        640,
+        960
+      ],
+      "aspect": "4:5",
+      "alt": "A Ghanaian schoolchild photographed after school",
+      "source": "https://unsplash.com/photos/Y4pOiQRJey8",
+      "cdnUrl": "https://images.unsplash.com/Y4pOiQRJey8",
+      "photographer": "Victor Kwashie",
+      "photographerUrl": "https://unsplash.com/@victorkg",
+      "location": "Banana Inn CITA Hiring Services, Accra, Ghana",
+      "description": "After school",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "library-study",
+      "section": "digital-classrooms",
+      "files": [
+        "/assets/images/home/library-study-480.webp",
+        "/assets/images/home/library-study-768.webp",
+        "/assets/images/home/library-study-1280.webp",
+        "/assets/images/home/library-study-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "Two students studying together in a school library",
+      "source": "https://unsplash.com/photos/XbGLZgfzp0g",
+      "cdnUrl": "https://images.unsplash.com/XbGLZgfzp0g",
+      "photographer": "X",
+      "photographerUrl": "https://unsplash.com/@disruptxn",
+      "location": "Herbert Macaulay Library (You Read), Herbert Macaulay Way, Lagos, Nigeria",
+      "description": "students in library",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    },
+    {
+      "slug": "campus-joy",
+      "section": "final-cta",
+      "files": [
+        "/assets/images/home/campus-joy-480.webp",
+        "/assets/images/home/campus-joy-768.webp",
+        "/assets/images/home/campus-joy-1280.webp",
+        "/assets/images/home/campus-joy-1920.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1920
+      ],
+      "aspect": "1920:1280",
+      "alt": "A child leaping joyfully on a school field",
+      "source": "https://unsplash.com/photos/KqERg6JywDk",
+      "cdnUrl": "https://images.unsplash.com/KqERg6JywDk",
+      "photographer": "Iwaria Inc.",
+      "photographerUrl": "https://unsplash.com/@iwaria",
+      "location": "",
+      "description": "Download this free HD photo of education, school, child, and black people by Iwaria Inc. (@iwaria)",
+      "license": "Unsplash License",
+      "licenseUrl": "https://unsplash.com/license",
+      "accessibleForFree": true,
+      "plus": false
+    }
+  ],
+  "approvedHero": {
+    "slug": "approved-campus",
+    "section": "hero",
+    "files": [
+      "/assets/assets/approved/approved-campus-480.webp",
+      "/assets/assets/approved/approved-campus-768.webp",
+      "/assets/assets/approved/approved-campus-1280.webp"
+    ],
+    "widths": [
+      480,
+      768,
+      1280
+    ],
+    "aspect": "1672:941",
+    "alt": "Approved campus photograph (Sunlit Modern School Courtyard)",
+    "source": "~/schools/assets/Sunlit Modern School Courtyard.png",
+    "photographer": "BIG SCHOOLS asset pipeline",
+    "license": "Original project asset (Big Schools)",
+    "accessibleForFree": true,
+    "plus": false
+  }
+}

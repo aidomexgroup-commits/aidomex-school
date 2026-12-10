@@ -67,6 +67,12 @@ export default function Login() {
             <form onSubmit={submit} className="space-y-4">
               <Input type="email" placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} required />
               <Input type="password" placeholder="Password" value={password} onChange={e=>setPassword(e.target.value)} required />
+              <div className="flex items-center justify-between text-sm">
+                <Link to="/forgot-password" className="text-brand font-medium hover:underline">
+                  Forgot password?
+                </Link>
+                <span className="text-text-muted">School slug optional</span>
+              </div>
               <Input placeholder="School slug (optional)" value={tenant} onChange={e=>setTenant(e.target.value)} />
               {err && <p className="text-red-600 text-sm">{err}</p>}
               <Button disabled={loading} className="w-full">{loading ? "Signing in…" : "Sign In"}</Button>

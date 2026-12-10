@@ -2,10 +2,12 @@ export type Env = {
   DB: D1Database;
   FILES: R2Bucket;
   NOTIFICATIONS: Queue;
-  EMAIL: SendEmail;
+  EMAIL?: SendEmail;
   ENVIRONMENT: string;
   JWT_ISSUER: string;
   JWT_SECRET: string;
+  /** Protected Worker secret. Never place this in wrangler "vars". */
+  RESEND_API_KEY?: string;
   APP_URL?: string;
   PAYMENT_WEBHOOK_SECRET?: string;
 };
