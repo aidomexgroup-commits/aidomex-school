@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword, signToken } from "../lib/auth";
 import { hashToken } from "../lib/workforce";
 import { roleMembershipRole } from "../lib/permissions";
 import { audit } from "../lib/audit";
-import { sendOtpEmail, EmailDeliveryError, classifyDeliveryFailure } from "../lib/email";
+import { sendOtpEmail, EmailDeliveryError, classifyResendFailure } from "../lib/email";
 import { provisionSchoolEmail } from "../lib/school-email";
 import { createSession, revokeSession, SESSION_TTL_SECONDS } from "../lib/session";
 import {
@@ -178,28 +178,66 @@ app.post("/login", async (c) => {
  * own code stays in the logs and audit trail; the response only carries a
  * coarse, non-sensitive reason.
  */
-function deliveryFailureResponse(c: any, kind: "unavailable" | "recipient_restricted" | "rejected") {
-  if (kind === "rejected") {
-    return c.json(
-      { error: "Unable to send your verification code. Please try again shortly.", code: "email_send_failed" },
-      502,
-    );
-  }
-  if (kind === "recipient_restricted") {
+function deliveryFailureResponse(c: any, kind: string) {
+  if (kind === "plan_restricted") {
     return c.json(
       {
-        error: "Email delivery is temporarily unavailable for this address. Your details have not been lost.",
+        error: "Email verification is temporarily unavailable. Please contact the platform administrator.",
         code: "email_recipient_restricted",
+        retryable: false,
+      },
+      503,
+    );
+  }
+  if (kind === "configuration") {
+    return c.json(
+      {
+        error: "Email verification is temporarily unavailable. Please contact the platform administrator.",
+        code: "email_misconfigured",
+        retryable: false,
+      },
+      503,
+    );
+  }
+  if (kind === "recipient") {
+    return c.json(
+      {
+        error: "We could not deliver to that email address. Please check the address or use a different one. Your details have not been lost.",
+        code: "email_recipient_rejected",
+        retryable: false,
+      },
+      422,
+    );
+  }
+  if (kind === "quota" || kind === "rate_limited") {
+    c.header("Retry-After", String(60));
+    return c.json(
+      {
+        error: "We could not send your verification email right now because email sending is busy. Your registration details have been saved. Please try again in a minute.",
+        code: "email_rate_limited",
+        retryable: true,
+        retryAfter: 60,
+      },
+      429,
+    );
+  }
+  if (kind === "unavailable") {
+    return c.json(
+      {
+        error: "We could not send your verification email right now. Your registration details have been saved. Please try again.",
+        code: "email_unavailable",
+        retryable: true,
       },
       503,
     );
   }
   return c.json(
     {
-      error: "Email delivery is temporarily unavailable. Your details have not been lost.",
-      code: "email_unavailable",
+      error: "We could not send your verification email right now. Your registration details have been saved. Please try again.",
+      code: "email_send_failed",
+      retryable: true,
     },
-    503,
+    502,
   );
 }
 
@@ -280,7 +318,7 @@ app.post("/otp/request", async (c) => {
   );
 
   try {
-    await sendOtpEmail(c.env.EMAIL, {
+    await sendOtpEmail({
       to: email,
       code,
       name: user?.full_name || null,
@@ -294,7 +332,7 @@ app.post("/otp/request", async (c) => {
     const reason = error instanceof EmailDeliveryError ? error.code : "email_send_failed";
     console.error("otp email delivery failed", { code: reason });
     await recordAuthEvent(c.env.DB, { event: "otp_delivery_failed", userId: user?.id || null, emailHash, ipHash });
-    return deliveryFailureResponse(c, classifyDeliveryFailure(error));
+    return deliveryFailureResponse(c, classifyResendFailure(error));
   }
 
   await recordAuthEvent(c.env.DB, { event: "otp_requested", userId: user?.id || null, emailHash, ipHash });

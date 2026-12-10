@@ -27,7 +27,7 @@ export default {
     }
 
     try {
-      const response = await sendWelcomeEmail(env.EMAIL, body.to, body.name);
+      const response = await sendWelcomeEmail(body.to, body.name);
       return Response.json({ success: true, messageId: response.messageId, to: body.to });
     } catch (error) {
       if (error instanceof TypeError) {

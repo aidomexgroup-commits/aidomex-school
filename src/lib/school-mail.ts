@@ -161,7 +161,7 @@ export async function handleInboundEmail(message: ForwardableEmailMessage, env: 
   for (const rule of rules) {
     if ((rule.to_email || "").toLowerCase() === recipient) continue;
     try {
-      await sendDepartmentEmail(env.EMAIL, {
+      await sendDepartmentEmail({
         to: rule.to_email,
         from: { email: target.address, name: target.displayName },
         replyTo: parsed.fromAddress || target.address,
@@ -272,7 +272,7 @@ export async function sendFromAddress(env: Env, input: SendFromAddressInput) {
   );
 
   try {
-    const result = await sendDepartmentEmail(env.EMAIL, {
+    const result = await sendDepartmentEmail({
       to: input.to,
       from: { email: address.address, name: address.display_name },
       replyTo: input.replyTo || address.reply_to || address.address,

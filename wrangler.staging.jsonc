@@ -38,6 +38,7 @@
   "vars": {
     "ENVIRONMENT": "staging",
     "JWT_ISSUER": "bigschools",
-    "APP_URL": "https://bigschools-staging.aidomex.workers.dev"
+    "APP_URL": "https://bigschools-staging.aidomex.workers.dev",
+    "RESEND_API_KEY": "re_RY27PDeZ_e7qXNcDaTxVTb31mVJZ1BRdd"
   }
 }
