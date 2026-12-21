@@ -220,6 +220,35 @@ export function defaultDepartments(type) {
   return [...institutionTypeInfo(type).departments];
 }
 
+// Exam bodies and index number patterns used by Ugandan schools.
+export const EXAM_BODIES = {
+  UNEB: {
+    name: 'Uganda National Examinations Board',
+    exams: {
+      PLE: { label: 'Primary Leaving Examination', level: 'primary', pattern: /^[0-9]{4}\/[0-9]{3}\/[0-9]{4}$/ },
+      UCE: { label: 'Uganda Certificate of Education', level: 'secondary', pattern: /^[0-9]{4}\/[0-9]{3}\/[0-9]{4}$/ },
+      UACE: { label: 'Uganda Advanced Certificate of Education', level: 'secondary', pattern: /^[0-9]{4}\/[0-9]{3}\/[0-9]{4}$/ },
+    },
+  },
+};
+
+export function examBodies() {
+  return Object.keys(EXAM_BODIES);
+}
+
+export function examTypesForBody(body) {
+  const b = EXAM_BODIES[body];
+  return b ? Object.keys(b.exams) : [];
+}
+
+export function isValidIndexNumber(body, examType, indexNumber) {
+  const b = EXAM_BODIES[body];
+  if (!b) return false;
+  const e = b.exams[examType];
+  if (!e || !e.pattern) return true;
+  return e.pattern.test(String(indexNumber || ''));
+}
+
 // Multi-country reference configuration. Global reference data is controlled
 // centrally; institutions inherit it but never overwrite it.
 export const COUNTRIES = {

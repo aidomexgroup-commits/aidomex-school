@@ -32,6 +32,7 @@ import mfaRoutes from "./routes/mfa";
 import schoolEmailRoutes from "./routes/school_email";
 import publicRoutes from "./routes/public";
 import publicAdmissionsRoutes from "./routes/public_admissions";
+import indexNumbersRoutes from "./routes/index_numbers";
 import syncRoutes from "./routes/sync";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -73,6 +74,7 @@ app.route("/api/comm", communicationRoutes);
 app.route("/api/analytics", analyticsRoutes);
 app.route("/api/lms", lmsRoutes);
 app.route("/api/grading", gradingRoutes);
+app.route("/api/index-numbers", indexNumbersRoutes);
 app.route("/api/onboarding", onboardingRoutes);
 app.route("/api/workforce", workforceRoutes);
 app.route("/api/mfa", mfaRoutes);
