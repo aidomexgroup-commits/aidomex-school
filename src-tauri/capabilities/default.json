@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal capability set for the Big Schools desktop window. No filesystem, shell, HTTP or process plugins are granted; local data access is only possible through the explicit SQLite/secure-store commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

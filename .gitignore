@@ -2,6 +2,11 @@ node_modules/
 .wrangler/
 client/node_modules/
 client/dist/
+client/dist-desktop/
+src-tauri/target/
+tsconfig.tsbuildinfo
+*.db-shm
+*.db-wal
 .dev.vars
 .dev.vars.*
 !.dev.vars.example

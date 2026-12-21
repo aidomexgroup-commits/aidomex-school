@@ -1,31 +1,33 @@
 @import "tailwindcss";
 
 @theme {
-  /* Brand palette — forest, emerald, gold, terracotta, ivory */
-  --color-brand: #123d32;
-  --color-brand-dark: #0b2a23;
-  --color-brand-soft: #e7f0ea;
-  --color-forest: #123d32;
-  --color-forest-deep: #0b2a23;
-  --color-emerald: #16845b;
-  --color-emerald-soft: #dff0e7;
-  --color-gold: #d9a441;
-  --color-gold-soft: #f7ecd5;
-  --color-terracotta: #bd684a;
-  --color-ivory: #f8f6f0;
-  --color-charcoal: #202a29;
-  --color-accent: #d9a441;
-  --color-accent-soft: #f7ecd5;
-  --color-success: #16845b;
+  /* Big Schools design system (single source of truth adopted from the
+     schools project): navy, primary blue, bright blue, gold, light canvas. */
+  --color-brand: #092C70;
+  --color-brand-dark: #061E4C;
+  --color-brand-soft: #E8EFFB;
+  --color-forest: #092C70;
+  --color-forest-deep: #061E4C;
+  --color-emerald: #0753C8;
+  --color-emerald-soft: #E3EEFB;
+  --color-gold: #F9B900;
+  --color-gold-soft: #FFF6DB;
+  --color-terracotta: #E99A00;
+  --color-ivory: #F5F8FD;
+  --color-charcoal: #17243B;
+  --color-accent: #F9B900;
+  --color-accent-soft: #FFF6DB;
+  --color-success: #15803D;
   --color-surface: #ffffff;
-  --color-muted: #f8f6f0;
-  --color-border: #e4e0d6;
-  --color-text: #202a29;
-  --color-text-muted: #5f6d68;
+  --color-muted: #F5F8FD;
+  --color-border: #E2E8F0;
+  --color-text: #17243B;
+  --color-text-muted: #64748B;
+  --color-bright: #168BEE;
 
   --font-sans: "Manrope", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --radius-card: 1rem;
-  --shadow-card: 0 1px 2px rgba(18, 61, 50, 0.05), 0 10px 30px rgba(18, 61, 50, 0.07);
+  --shadow-card: 0 1px 2px rgba(9, 44, 112, 0.05), 0 10px 30px rgba(9, 44, 112, 0.08);
 }
 
 :root { color-scheme: light; }
@@ -87,45 +89,45 @@ a { color: inherit; text-decoration: none; }
   .home-hero { background-position: 60% center; }
 }
 
-/* Sidebar navigation colour contract.
+/* Sidebar navigation colour contract (Big Schools navy + gold design system).
    The inactive label and its icon must always share the same foreground colour.
    These component-scoped rules intentionally outrank inherited/global anchor
    colours so a theme change elsewhere cannot dim the navigation again. */
 .app-sidebar {
-  background: #123d32;
+  background: #092C70;
 }
 .app-sidebar .nav-section {
-  color: #b8ccc4;
+  color: #A9BEE6;
 }
 .app-sidebar .nav-link:not(.active) {
-  color: #e4eee9 !important;
+  color: #E4ECFA !important;
   opacity: 1 !important;
 }
 .app-sidebar .nav-link:not(.active) .nav-label {
-  color: #e4eee9 !important;
+  color: #E4ECFA !important;
   opacity: 1 !important;
 }
 .app-sidebar .nav-link:not(.active) .nav-icon {
-  color: #e4eee9 !important;
-  stroke: #e4eee9;
+  color: #E4ECFA !important;
+  stroke: #E4ECFA;
   opacity: 1 !important;
 }
 .app-sidebar .nav-link.active {
-  background: #ddf0e8 !important;
-  color: #123d32 !important;
+  background: #FFF6DB !important;
+  color: #092C70 !important;
   opacity: 1 !important;
 }
 .app-sidebar .nav-link.active .nav-label {
-  color: #123d32 !important;
+  color: #092C70 !important;
   opacity: 1 !important;
 }
 .app-sidebar .nav-link.active .nav-icon {
-  color: #123d32 !important;
-  stroke: #123d32;
+  color: #092C70 !important;
+  stroke: #092C70;
   opacity: 1 !important;
 }
 .app-sidebar .nav-link:not(.active):hover {
-  background: #245447 !important;
+  background: #123E92 !important;
   color: #ffffff !important;
 }
 .app-sidebar .nav-link:not(.active):hover .nav-label,
@@ -133,4 +135,13 @@ a { color: inherit; text-decoration: none; }
   color: #ffffff !important;
   stroke: #ffffff;
   opacity: 1 !important;
+}
+
+/* Discreet platform attribution used in tenant-facing areas. */
+.platform-footer {
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  padding: 14px 4px 0;
+  text-align: center;
 }

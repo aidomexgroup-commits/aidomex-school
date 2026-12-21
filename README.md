@@ -45,6 +45,21 @@ POST /api/payments/webhook/:provider?tenant=<slug>
 Headers: x-webhook-signature
 Body: { eventId, intentId, amount, currency, status }
 
+## Offline-first desktop app (Tauri + SQLite)
+The repo also contains an offline-first desktop shell under `src-tauri/` (Tauri v2, local SQLite, outbox and
+signed entitlement snapshots) and a shared domain contract in `shared/domain.{js,d.ts}`. The Worker gained
+`/api/sync/*` endpoints for device registration, bootstrap, incremental changes, idempotent pushes, conflict
+review and provisional offline payment reconciliation.
+
+```bash
+npm test                 # unit tests (includes shared domain contracts)
+npm run test:offline     # offline release gate (Worker API + offline engine over real SQLite)
+npm run test:integration # Worker/D1 integration suite (includes /api/sync)
+npm --prefix client run build:desktop   # builds client/dist-desktop
+```
+See `docs/OFFLINE_DESKTOP.md` for architecture, sync API, conflict rules, entitlements, security, backup and 
+known limits.
+
 ## Deployment
 ```bash
 npm run build:client   # builds client/dist

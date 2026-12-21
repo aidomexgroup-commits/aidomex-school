@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Big Schools",
+  "version": "2.0.0",
+  "identifier": "space.bigschools.desktop",
+  "build": {
+    "frontendDist": "../client/dist-desktop",
+    "devUrl": "http://localhost:5175",
+    "beforeDevCommand": "npm --prefix ../client run dev:desktop",
+    "beforeBuildCommand": "npm --prefix ../client run build:desktop"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Big Schools",
+        "width": 1320,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://bigschools.space https://*.bigschools.space"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi", "deb", "appimage"],
+    "category": "Education",
+    "shortDescription": "Big Schools offline-first school management",
+    "longDescription": "Big Schools desktop works without internet connectivity using a local SQLite database and synchronises with the online platform when a connection is available.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

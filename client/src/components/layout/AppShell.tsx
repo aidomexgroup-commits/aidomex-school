@@ -47,8 +47,15 @@ function NavLink({ entry, active }: { entry: NavEntry; active: boolean }) {
   );
 }
 
+function initialsFor(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "BS";
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+
 export default function AppShell() {
-  const { user, logout, tenantSlug } = useAuth();
+  const { user, logout, tenantSlug, tenant } = useAuth();
+  const schoolName = tenant?.name || tenantSlug || "Platform";
   const location = useLocation();
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -80,11 +87,11 @@ export default function AppShell() {
     <div className="flex min-h-screen bg-muted">
       <aside className="app-sidebar hidden w-64 shrink-0 flex-col lg:flex">
         <div className="flex h-16 items-center border-b border-white/10 px-5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald text-sm font-bold text-white">B</div>
-            <div className="leading-tight">
-              <div className="text-sm font-bold text-white">BIG SCHOOLS</div>
-              <div className="text-[10px] uppercase tracking-widest text-[#B8CCC4]">The Complete School OS</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gold text-sm font-extrabold text-brand" aria-hidden="true">{initialsFor(schoolName)}</div>
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-sm font-bold text-white">{schoolName}</div>
+              <div className="text-[10px] uppercase tracking-widest text-[#A9BEE6]">School workspace</div>
             </div>
           </div>
         </div>
@@ -118,7 +125,7 @@ export default function AppShell() {
               </svg>
             </button>
             <div>
-              <h1 className="text-sm font-semibold text-brand truncate">{tenantSlug || "Platform"}</h1>
+              <h1 className="text-sm font-semibold text-brand truncate">{schoolName}</h1>
               <p className="text-[11px] text-text-muted">School workspace</p>
             </div>
           </div>
@@ -164,6 +171,7 @@ export default function AppShell() {
         )}
         <main className="flex-1 p-4 md:p-6">
           <Outlet />
+          <footer className="platform-footer mt-8">Powered by Big Schools</footer>
         </main>
       </div>
     </div>

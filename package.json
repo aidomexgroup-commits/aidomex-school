@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:integration": "vitest run -c vitest.integration.config.ts",
+    "test:offline": "vitest run -c vitest.offline.config.ts",
     "smoke": "node scripts/smoke.mjs",
     "build:client": "cd client && npm run build"
   },
