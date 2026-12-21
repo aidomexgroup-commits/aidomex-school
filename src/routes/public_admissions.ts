@@ -76,4 +76,35 @@ app.post("/:id/documents", async (c) => {
   return c.json({ docId, r2Key }, 201);
 });
 
+// Create payment intent for admission fee
+app.post("/:id/pay", async (c) => {
+  const id = c.req.param("id");
+  const applicant = await first<any>(c.env.DB, "SELECT * FROM applicants WHERE id=?", [id]);
+  if (!applicant) return c.json({ error: "not found" }, 404);
+  if (!applicant.tenant_id) return c.json({ error: "school not specified" }, 400);
+
+  // Get intake to check admission fee
+  let fee = 0;
+  let currency = "UGX";
+  if (applicant.intake_id) {
+    const intake = await first<any>(c.env.DB, "SELECT admission_fee, currency FROM admission_intakes WHERE id=?", [applicant.intake_id]);
+    if (intake) {
+      fee = Number(intake.admission_fee || 0);
+      currency = intake.currency || "UGX";
+    }
+  }
+
+  if (fee <= 0) return c.json({ error: "no admission fee required" }, 400);
+
+  const body = await c.req.json().catch(() => null);
+  const intentId = newId("pi");
+  await run(c.env.DB, `INSERT INTO payment_intents (id, tenant_id, invoice_id, amount, currency, channel, provider, status, idempotency_key) VALUES (?,?,?,?,?,?,?,?,?)`,
+    [intentId, applicant.tenant_id, null, fee, currency, body?.channel || "card", body?.provider || null, "initiated", crypto.randomUUID()]);
+
+  // Link intent to applicant
+  await run(c.env.DB, "UPDATE applicants SET admission_fee_intent_id=?, updated_at=? WHERE id=?", [intentId, new Date().toISOString(), id]);
+
+  return c.json({ intentId, amount: fee, currency }, 201);
+});
+
 export default app;

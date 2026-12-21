@@ -85,6 +85,15 @@ app.post("/webhook/:provider", async (c) => {
         try { await c.env.NOTIFICATIONS.send({ type: "payment_confirmed", tenantId, intentId, amount, currency }); } catch {}
       }
     }
+    // If this payment intent is linked to an applicant (admission fee),
+    // mark the applicant's fee as paid
+    if (intentId && tenantId) {
+      const linkedApplicant = await first<any>(c.env.DB, "SELECT * FROM applicants WHERE tenant_id=? AND admission_fee_intent_id=?", [tenantId, intentId]);
+      if (linkedApplicant) {
+        await run(c.env.DB, "UPDATE applicants SET admission_fee_paid=1, updated_at=? WHERE id=?", [new Date().toISOString(), linkedApplicant.id]);
+        await audit(c.env, { tenantId, actorUserId: null, action: "applicant.admission_fee_paid", targetType: "applicant", targetId: linkedApplicant.id, metadata: { intentId, amount, currency } });
+      }
+    }
   }
   return c.json({ ok: true });
 });
