@@ -43,6 +43,13 @@ app.post("/", async (c) => {
   const parsed = schema.safeParse(body);
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
   const d = parsed.data;
+  // Duplicate detection: same child (first+last+DOB) in same school
+  const existing = await first<any>(c.env.DB,
+    "SELECT id FROM applicants WHERE tenant_id=? AND first_name=? AND last_name=? AND (date_of_birth IS ? OR date_of_birth = ?)",
+    [t.tenantId, d.firstName, d.lastName, d.dateOfBirth || null, d.dateOfBirth || null]);
+  if (existing) {
+    return c.json({ error: "duplicate application detected", existingId: existing.id }, 409);
+  }
   const id = newId("app");
   await run(c.env.DB, "INSERT INTO applicants (id, tenant_id, first_name, last_name, date_of_birth, gender, applying_for_class, guardian_name, guardian_phone, guardian_email, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     [id, t.tenantId, d.firstName, d.lastName, d.dateOfBirth || null, d.gender || null, d.applyingForClass || null, d.guardianName || null, d.guardianPhone || null, d.guardianEmail || null, d.notes || null]);

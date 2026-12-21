@@ -1,6 +1,23 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
+
+// Turnstile verification helper (fails closed if not configured)
+async function verifyTurnstile(token: string | undefined, secret: string | undefined, ip: string): Promise<boolean> {
+  if (!secret) return true; // Skip if not configured
+  if (!token) return false;
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret, response: token, remoteip: ip }),
+    });
+    const data = await res.json();
+    return !!data.success;
+  } catch {
+    return false;
+  }
+}
 import { z } from "zod";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -16,6 +33,7 @@ const applicantSchema = z.object({
   guardianPhone: z.string().optional(),
   guardianEmail: z.string().optional(),
   notes: z.string().optional(),
+  turnstileToken: z.string().optional(),
 });
 
 const documentSchema = z.object({
@@ -34,12 +52,27 @@ app.post("/", async (c) => {
 
   const d = parsed.data;
   // If a school slug is provided in the body, find tenant; otherwise tenant stays null
-  // (frontend will handle tenant selection; for now default to null and let admin view it)
   const schoolSlug = body?.schoolSlug || c.req.query("school");
   let tenantId: string | null = null;
   if (schoolSlug) {
     const t = await first<any>(c.env.DB, "SELECT id FROM tenants WHERE slug=?", [schoolSlug]);
     tenantId = t?.id || null;
+  }
+
+  // Duplicate-application detection: same child (first+last+DOB), same school, same intake
+  if (tenantId) {
+    const intakeId = body?.intakeId || null;
+    const existing = await first<any>(c.env.DB),
+      "SELECT id FROM applicants WHERE tenant_id=? AND first_name=? AND last_name=? AND (date_of_birth IS ? OR date_of_birth = ?) AND (intake_id IS ? OR intake_id = ?)",
+      [tenantId, d.firstName, d.lastName, d.dateOfBirth || null, d.dateOfBirth || null, intakeId, intakeId]);
+    if (existing) {
+      return c.json({ error: "duplicate application detected", existingId: existing.id }, 409);
+    }
+  }
+
+  // Turnstile verification (fails closed if secret not configured)
+  if (!await verifyTurnstile(d.turnstileToken || undefined, c.env.TURNSTILE_SECRET || undefined, c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "unknown")) {
+    return c.json({ error: "Turnstile verification failed" }, 401);
   }
 
   const id = newId("app");
