@@ -63,7 +63,7 @@ app.put("/:id/status", async (c) => {
   const r = requireRole("owner","admin")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   const status = body?.status;
-  const allowed = ["submitted","under_review","offered","accepted","rejected","enrolled"];
+  const allowed = ["submitted","under_review","offered","declined","accepted","rejected","waitlisted","registered","enrolled"];
   if (!allowed.includes(status)) return c.json({ error: "invalid status" }, 400);
   await run(c.env.DB, "UPDATE applicants SET status=?, updated_at=? WHERE tenant_id=? AND id=?", [status, new Date().toISOString(), t.tenantId, c.req.param("id")]);
   const user = c.get("user")!;
@@ -86,7 +86,7 @@ app.post("/:id/enrol", async (c) => {
     await run(c.env.DB, "INSERT INTO guardians (id, tenant_id, student_id, full_name, phone, email) VALUES (?,?,?,?,?,?)",
       [newId("grd"), t.tenantId, id, applicant.guardian_name, applicant.guardian_phone || null, applicant.guardian_email || null]);
   }
-  await run(c.env.DB, "UPDATE applicants SET status='enrolled', updated_at=? WHERE tenant_id=? AND id=?", [new Date().toISOString(), t.tenantId, c.req.param("id")]);
+  await run(c.env.DB, "UPDATE applicants SET status='registered', registered_at=?, updated_at=? WHERE tenant_id=? AND id=?", [new Date().toISOString(), new Date().toISOString(), t.tenantId, c.req.param("id")]);
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "applicant.enrolled", targetType: "student", targetId: id });
   return c.json({ studentId: id }, 201);

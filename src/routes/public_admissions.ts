@@ -107,4 +107,25 @@ app.post("/:id/pay", async (c) => {
   return c.json({ intentId, amount: fee, currency }, 201);
 });
 
+// Parent accepts offer (updates applicant status to accepted)
+app.put("/:id/accept-offer", async (c) => {
+  const id = c.req.param("id");
+  const applicant = await first<any>(c.env.DB, "SELECT * FROM applicants WHERE id=?", [id]);
+  if (!applicant) return c.json({ error: "not found" }, 404);
+  if (applicant.status !== "offered") return c.json({ error: "offer not pending" }, 400);
+  await run(c.env.DB, "UPDATE applicants SET status='accepted', offer_accepted_at=?, updated_at=? WHERE id=?", [new Date().toISOString(), new Date().toISOString(), id]);
+  return c.json({ ok: true });
+});
+
+// Parent declines offer
+app.put("/:id/decline-offer", async (c) => {
+  const id = c.req.param("id");
+  const applicant = await first<any>(c.env.DB, "SELECT * FROM applicants WHERE id=?", [id]);
+  if (!applicant) return c.json({ error: "not found" }, 404);
+  if (applicant.status !== "offered") return c.json({ error: "offer not pending" }, 400);
+  const body = await c.req.json().catch(() => null);
+  await run(c.env.DB, "UPDATE applicants SET status='declined', declined_reason=?, updated_at=? WHERE id=?", [body?.reason || null, new Date().toISOString(), id]);
+  return c.json({ ok: true });
+});
+
 export default app;
