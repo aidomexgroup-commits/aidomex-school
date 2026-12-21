@@ -16,8 +16,20 @@ app.use("*", async (c, next) => {
 // Tenant info
 app.get("/", async (c) => {
   const t = c.get("tenant")!;
-  const row = await first(c.env.DB, "SELECT id, slug, name, branding_json, custom_domain, status FROM tenants WHERE id=?", [t.tenantId]);
+  const row = await first(c.env.DB, "SELECT id, slug, name, branding_json, custom_domain, status, is_public_listing, admissions_open, public_description, public_contact_email, public_contact_phone, public_address, public_country, public_region, public_district, institution_type FROM tenants WHERE id=?", [t.tenantId]);
   return c.json({ tenant: row });
+});
+
+// Update public listing settings
+app.put("/public-listing", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  await run(c.env.DB, "UPDATE tenants SET is_public_listing=?, admissions_open=?, public_description=?, public_contact_email=?, public_contact_phone=?, public_address=?, public_country=?, public_region=?, public_district=?, institution_type=?, updated_at=? WHERE id=?",
+    [body?.isPublicListing ? 1 : 0, body?.admissionsOpen ? 1 : 0, body?.publicDescription || null, body?.publicContactEmail || null, body?.publicContactPhone || null, body?.publicAddress || null, body?.publicCountry || null, body?.publicRegion || null, body?.publicDistrict || null, body?.institutionType || null, new Date().toISOString(), t.tenantId]);
+  const user = c.get("user")!;
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.public_listing_updated", targetType: "tenant", targetId: t.tenantId });
+  return c.json({ ok: true });
 });
 
 app.put("/branding", async (c) => {

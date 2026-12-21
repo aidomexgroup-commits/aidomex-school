@@ -30,7 +30,7 @@ import onboardingRoutes from "./routes/onboarding";
 import workforceRoutes from "./routes/workforce";
 import mfaRoutes from "./routes/mfa";
 import schoolEmailRoutes from "./routes/school_email";
-import syncRoutes from "./routes/sync";
+import publicRoutes from "./routes/public";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -76,6 +76,7 @@ app.route("/api/workforce", workforceRoutes);
 app.route("/api/mfa", mfaRoutes);
 app.route("/api/school-email", schoolEmailRoutes);
 app.route("/api/sync", syncRoutes);
+app.route("/api/public", publicRoutes);
 
 // 404 for api
 app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
