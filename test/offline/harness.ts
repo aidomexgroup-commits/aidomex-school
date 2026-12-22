@@ -59,9 +59,28 @@ export async function createTestEnv() {
   const d1 = createD1Shim(":memory:");
   applyMigrations(d1._raw);
   let emailId = 0;
+  const files = new Map<string, { bytes: Uint8Array; opts?: any }>();
   const env: any = {
     DB: d1,
-    FILES: { get: async () => null, put: async () => ({}), delete: async () => {} },
+    FILES: {
+      get: async (key: string) => {
+        const item = files.get(key);
+        if (!item) return null;
+        return { body: item.bytes, size: item.bytes.byteLength, httpMetadata: item.opts?.httpMetadata, customMetadata: item.opts?.customMetadata };
+      },
+      put: async (key: string, value: any, opts?: any) => {
+        let bytes: Uint8Array;
+        if (value instanceof Uint8Array) bytes = new Uint8Array(value);
+        else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value.slice(0));
+        else if (typeof value === "string") bytes = new TextEncoder().encode(value);
+        else if (value && typeof value.arrayBuffer === "function") bytes = new Uint8Array(await value.arrayBuffer());
+        else bytes = new Uint8Array(0);
+        files.set(key, { bytes, opts });
+        return { key, size: bytes.byteLength };
+      },
+      delete: async (key: string) => { files.delete(key); },
+      _files: files,
+    },
     NOTIFICATIONS: { send: async () => {} },
     EMAIL: { send: async () => ({ messageId: `m${++emailId}` }) },
     ENVIRONMENT: "test",

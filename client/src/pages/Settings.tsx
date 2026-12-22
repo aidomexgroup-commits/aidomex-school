@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
@@ -100,6 +101,17 @@ export default function Settings() {
           <p className="text-sm text-text-muted mt-1">Slug: {tenant.slug} · Status: {tenant.status}</p>
         </Card>
       )}
+
+      <Card className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h3 className="font-semibold text-brand">Institution profile, branding and public page</h3>
+          <p className="text-sm text-text-muted mt-1">Manage general information, logo and cover images, campus gallery, academic offerings, admissions, social links and your public landing page in one place.</p>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <Link to="/institution-setup" className="inline-flex items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white">Manage institution profile</Link>
+          {tenant?.slug && <Link to={`/schools/${tenant.slug}`} target="_blank" className="inline-flex items-center justify-center rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-brand">View public page</Link>}
+        </div>
+      </Card>
 
       <div className="grid md:grid-cols-2 gap-6">
         <Card className="p-4">

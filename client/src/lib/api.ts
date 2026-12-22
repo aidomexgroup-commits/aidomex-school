@@ -40,3 +40,33 @@ export async function api(path: string, opts: RequestInit = {}) {
   }
   return data;
 }
+
+export async function apiForm(path: string, form: FormData) {
+  const headers: Record<string, string> = {};
+  const tok = getToken();
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+  const tenant = getTenantSlug();
+  if (tenant) headers["X-Tenant-Slug"] = tenant;
+  const res = await fetch(BASE + path, { method: "POST", body: form, headers });
+  const text = await res.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) {
+    const err = new Error(data?.error || res.statusText) as Error & { status?: number; code?: string };
+    err.status = res.status;
+    err.code = data?.code;
+    throw err;
+  }
+  return data;
+}
+
+export async function apiBlob(path: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const tok = getToken();
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+  const tenant = getTenantSlug();
+  if (tenant) headers["X-Tenant-Slug"] = tenant;
+  const res = await fetch(BASE + path, { headers });
+  if (!res.ok) throw new Error("Could not load media");
+  return res.blob();
+}

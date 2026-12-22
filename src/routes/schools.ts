@@ -20,16 +20,21 @@ app.get("/", async (c) => {
   return c.json({ tenant: row });
 });
 
-// Update public listing settings
+// Update public listing settings (compatibility endpoint used by older screens).
 app.put("/public-listing", async (c) => {
   const t = c.get("tenant")!;
   const r = requireRole("owner","admin")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
-  await run(c.env.DB, "UPDATE tenants SET is_public_listing=?, admissions_open=?, public_description=?, public_contact_email=?, public_contact_phone=?, public_address=?, public_country=?, public_region=?, public_district=?, institution_type=?, updated_at=? WHERE id=?",
-    [body?.isPublicListing ? 1 : 0, body?.admissionsOpen ? 1 : 0, body?.publicDescription || null, body?.publicContactEmail || null, body?.publicContactPhone || null, body?.publicAddress || null, body?.publicCountry || null, body?.publicRegion || null, body?.publicDistrict || null, body?.institutionType || null, new Date().toISOString(), t.tenantId]);
+  const existing = await first<any>(c.env.DB, "SELECT public_page_json FROM tenants WHERE id=?", [t.tenantId]);
+  const now = new Date().toISOString();
+  const publish = !!body?.isPublicListing;
+  const page = existing?.public_page_json ? JSON.parse(existing.public_page_json) : {};
+  if (publish && !page.publishedAt) page.publishedAt = now;
+  await run(c.env.DB, "UPDATE tenants SET is_public_listing=?, admissions_open=?, public_description=?, public_contact_email=?, official_email=COALESCE(?, official_email), public_contact_phone=?, official_phone=COALESCE(?, official_phone), public_address=?, physical_address=COALESCE(?, physical_address), public_country=?, public_region=?, public_district=?, institution_type=?, public_page_status=?, public_page_json=?, updated_at=? WHERE id=?",
+    [publish ? 1 : 0, body?.admissionsOpen ? 1 : 0, body?.publicDescription || null, body?.publicContactEmail || null, body?.publicContactEmail || null, body?.publicContactPhone || null, body?.publicContactPhone || null, body?.publicAddress || null, body?.publicAddress || null, body?.publicCountry || null, body?.publicRegion || null, body?.publicDistrict || null, body?.institutionType || null, publish ? "published" : "unpublished", JSON.stringify(page), now, t.tenantId]);
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.public_listing_updated", targetType: "tenant", targetId: t.tenantId });
-  return c.json({ ok: true });
+  return c.json({ ok: true, status: publish ? "published" : "unpublished" });
 });
 
 app.put("/branding", async (c) => {

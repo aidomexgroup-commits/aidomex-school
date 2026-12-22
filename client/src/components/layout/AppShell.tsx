@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import { Link, useLocation, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
+import { api, apiBlob } from "../../lib/api";
 import Icon, { type IconName } from "../home/Icon";
 import LegalAcceptanceGate from "../LegalAcceptanceGate";
 
@@ -31,6 +33,7 @@ const sections = [
     { to: "/settings", label: "Settings", icon: "settings" },
     { to: "/mfa", label: "MFA", icon: "lock" },
     { to: "/org", label: "Org & Setup", icon: "shield" },
+    { to: "/institution-setup", label: "Institution Profile", icon: "shield" },
     { to: "/onboarding", label: "School Onboarding", icon: "graduationCap" },
   ] as NavEntry[] },
 ];
@@ -60,6 +63,28 @@ export default function AppShell() {
   const location = useLocation();
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [branding, setBranding] = useState<any>({ primaryColor: "#092C70", secondaryColor: "#0753C8", accentColor: "#F9B900" });
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!tenantSlug && !tenant) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    api("/institution/profile").then(async (d) => {
+      if (!active || !d?.profile?.branding) return;
+      const b = d.profile.branding;
+      setBranding({ primaryColor: b.primaryColor || "#092C70", secondaryColor: b.secondaryColor || "#0753C8", accentColor: b.accentColor || "#F9B900" });
+      if (b.logo?.id) {
+        try {
+          const blob = await apiBlob(`/institution/media/${b.logo.id}`);
+          if (!active) return;
+          objectUrl = URL.createObjectURL(blob);
+          setLogoUrl(objectUrl);
+        } catch { /* keep initials fallback */ }
+      }
+    }).catch(() => {});
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [tenantSlug, tenant?.id]);
 
   const platformAdmin = !!user?.platformAdmin;
   const allItems: NavEntry[] = [
@@ -84,12 +109,21 @@ export default function AppShell() {
       );
     });
 
+  const brandStyle = {
+    "--color-brand": branding.primaryColor,
+    "--color-emerald": branding.secondaryColor,
+    "--color-gold": branding.accentColor,
+    "--color-accent": branding.accentColor,
+  } as CSSProperties;
+
   return (
-    <div className="flex min-h-screen bg-muted">
+    <div className="flex min-h-screen bg-muted" style={brandStyle}>
       <aside className="app-sidebar hidden w-64 shrink-0 flex-col lg:flex">
         <div className="flex h-16 items-center border-b border-white/10 px-5">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gold text-sm font-extrabold text-brand" aria-hidden="true">{initialsFor(schoolName)}</div>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white text-sm font-extrabold text-brand" aria-hidden="true">
+              {logoUrl ? <img src={logoUrl} alt="" className="h-full w-full object-contain p-0.5" /> : initialsFor(schoolName)}
+            </div>
             <div className="min-w-0 leading-tight">
               <div className="truncate text-sm font-bold text-white">{schoolName}</div>
               <div className="text-[10px] uppercase tracking-widest text-[#A9BEE6]">School workspace</div>
@@ -125,6 +159,7 @@ export default function AppShell() {
                 <path d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
+            {logoUrl ? <img src={logoUrl} alt={`${schoolName} logo`} className="h-9 w-9 shrink-0 rounded-lg object-contain" /> : null}
             <div>
               <h1 className="text-sm font-semibold text-brand truncate">{schoolName}</h1>
               <p className="text-[11px] text-text-muted">School workspace</p>

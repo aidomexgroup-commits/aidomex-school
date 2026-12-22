@@ -3,7 +3,7 @@ import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
 import { sendDepartmentEmail, sendInvitationEmail, sendWelcomeEmail } from "./lib/email";
-import { first } from "./lib/db";
+import { all, first } from "./lib/db";
 import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
 import authRoutes from "./routes/auth";
@@ -35,6 +35,7 @@ import publicRoutes from "./routes/public";
 import publicAdmissionsRoutes from "./routes/public_admissions";
 import indexNumbersRoutes from "./routes/index_numbers";
 import syncRoutes from "./routes/sync";
+import institutionRoutes from "./routes/institution";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -82,11 +83,95 @@ app.route("/api/mfa", mfaRoutes);
 app.route("/api/school-email", schoolEmailRoutes);
 app.route("/api/sync", syncRoutes);
 app.route("/api/legal", legalRoutes);
+app.route("/api/institution", institutionRoutes);
 app.route("/api/public", publicRoutes);
 app.route("/api/public/admissions", publicAdmissionsRoutes);
 
 // 404 for api
 app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+
+// Sitemap: published institutions only.
+app.get("/sitemap.xml", async (c) => {
+  const base = appUrl(c.env);
+  const results = await all<any>(
+    c.env.DB,
+    "SELECT slug, updated_at FROM tenants WHERE is_public_listing = 1 AND public_page_status = 'published' ORDER BY updated_at DESC LIMIT 5000",
+  );
+  const urls = [
+    `<url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+    `<url><loc>${base}/schools</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+    ...results.map((r) => `<url><loc>${base}/schools/${encodeURIComponent(r.slug)}</loc><lastmod>${String(r.updated_at || "").slice(0, 10)}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>`),
+  ].join("");
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`, {
+    headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+  });
+});
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Injects per-institution SEO metadata into the SPA shell for published pages. */
+async function injectInstitutionHead(html: string, env: Env, slug: string, origin: string): Promise<string> {
+  const row = await first<any>(
+    env.DB,
+    "SELECT * FROM tenants WHERE slug = ? AND is_public_listing = 1 AND public_page_status = 'published'",
+    [slug],
+  );
+  if (!row) {
+    return html
+      .replace(/<title>[\s\S]*?<\/title>/, "<title>Institution page not found — BIG SCHOOLS</title>")
+      .replace("</head>", `<meta name="robots" content="noindex, nofollow" />\n</head>`);
+  }
+  const about = (() => { try { return JSON.parse(row.about_json || "{}"); } catch { return {}; } })();
+  const name = row.name || "Institution";
+  const description = String(about.shortIntro || row.public_description || row.brand_tagline || `Learn more about ${name} on BIG SCHOOLS.`).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+  const canonical = `${origin}/schools/${encodeURIComponent(row.slug)}`;
+  const assets = await all<any>(
+    env.DB,
+    "SELECT id, kind FROM tenant_media_assets WHERE tenant_id = ? AND kind IN ('cover','logo') ORDER BY CASE WHEN kind = 'cover' THEN 0 ELSE 1 END",
+    [row.id],
+  );
+  const imageAsset = assets[0];
+  const image = imageAsset ? `${origin}/api/public/media/${imageAsset.id}` : `${origin}/assets/approved/approved-campus-1280.webp`;
+  const type = ["university", "college", "tertiary"].includes(row.institution_type) ? "CollegeOrUniversity" : "EducationalOrganization";
+  const ld = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": type,
+    name,
+    url: canonical,
+    description,
+    image,
+    logo: assets.find((a: any) => a.kind === "logo") ? `${origin}/api/public/media/${assets.find((a: any) => a.kind === "logo").id}` : undefined,
+    address: [row.physical_address, row.public_district, row.public_region, row.public_country].filter(Boolean).join(", ") || undefined,
+    telephone: row.official_phone || row.public_contact_phone || undefined,
+    email: row.official_email || row.public_contact_email || undefined,
+  }).replace(/</g, "\\u003c");
+  const titleTag = `<title>${escapeHtml(name)} — ${escapeHtml(String(row.institution_category || row.institution_type || "Institution").replace(/_/g, " "))} | BIG SCHOOLS</title>`;
+  const headTags = [
+    `<meta name="description" content="${escapeHtml(description)}" />`,
+    `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+    `<meta property="og:title" content="${escapeHtml(name)}" />`,
+    `<meta property="og:description" content="${escapeHtml(description)}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
+    `<meta property="og:site_name" content="${escapeHtml(name)}" />`,
+    `<meta property="og:image" content="${escapeHtml(image)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtml(name)}" />`,
+    `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
+    `<meta name="twitter:image" content="${escapeHtml(image)}" />`,
+    `<script type="application/ld+json" id="institution-jsonld">${ld}</script>`,
+  ].join("\n    ");
+  return html
+    .replace(/<title>[\s\S]*?<\/title>/, titleTag)
+    .replace(/<link rel="canonical"[^>]*>/, "")
+    .replace(/<meta\s+name="description"[\s\S]*?\/>/, "")
+    .replace(/<meta\s+property="og:(title|description|type|url|site_name|image)"[\s\S]*?\/>/g, "")
+    .replace(/<meta\s+name="twitter:(card|title|description|image)"[\s\S]*?\/>/g, "")
+    .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, "")
+    .replace("</head>", `${headTags}\n  </head>`);
+}
 
 // static assets fallback
 app.get("*", async (c) => {
@@ -94,7 +179,17 @@ app.get("*", async (c) => {
   const assets = c.env.ASSETS;
   if (assets) {
     const res = await assets.fetch(c.req.raw);
-    if (res.status !== 404) return res;
+    if (res.status !== 404) {
+      const path = new URL(c.req.url).pathname;
+      const match = /^\/schools\/([^/]+)\/?$/.exec(path);
+      if (match && c.req.method === "GET" && (res.headers.get("content-type") || "").includes("text/html")) {
+        try {
+          const html = await injectInstitutionHead(await res.text(), c.env, decodeURIComponent(match[1]), appUrl(c.env));
+          return new Response(html, { status: res.status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60" } });
+        } catch { /* fall through to the original SPA response */ }
+      }
+      return res;
+    }
   }
   return c.text("BIG SCHOOLS API running. Frontend not built.", 200);
 });

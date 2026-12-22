@@ -43,7 +43,16 @@ body {
   font-synthesis-weight: none;
 }
 
-a { color: inherit; text-decoration: none; }
+/* Keep link colour reset in the base layer so button/link text utilities
+   (text-white, text-brand, text-charcoal) always win on coloured CTAs. */
+@layer base {
+  a { color: inherit; text-decoration: none; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+}
+
+/* Ensure text on solid action buttons remains visible across browsers. */
+.bg-brand.text-white, .bg-emerald.text-white, .bg-brand-dark.text-white { color: #ffffff; }
+.bg-gold.text-charcoal, .bg-accent.text-slate-900, .bg-gold.text-brand { color: #17243B; }
 
 :focus-visible { outline: 2px solid var(--color-gold); outline-offset: 3px; }
 

@@ -2,31 +2,7 @@ import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useParams, Link } from "react-router-dom";
 import { api } from "../lib/api";
-
-interface Announcement {
-  id: string;
-  title: string;
-  body: string;
-  published_at: string;
-}
-
-interface School {
-  id: string;
-  slug: string;
-  name: string;
-  branding: { logoUrl?: string; primaryColor?: string };
-  customDomain: string | null;
-  description: string | null;
-  contactEmail: string | null;
-  contactPhone: string | null;
-  address: string | null;
-  country: string | null;
-  region: string | null;
-  district: string | null;
-  institutionType: string;
-  admissionsOpen: boolean;
-  announcements?: Announcement[];
-}
+import InstitutionSite from "../components/institution/InstitutionSite";
 
 interface Intake {
   id: string;
@@ -47,9 +23,68 @@ interface Course {
   resources?: { id: string; title: string; resourceType: string; url: string | null }[];
 }
 
+function setMeta(attr: "name" | "property", key: string, content: string) {
+  let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement("meta");
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute("content", content);
+}
+
+function updateSeo(school: any) {
+  const name = school.name || "Institution";
+  const description = (school.description || school.about?.shortIntro || school.tagline || `Learn more about ${name} on BIG SCHOOLS.`).slice(0, 180);
+  const base = window.location.origin;
+  const canonical = `${base}/schools/${school.slug}`;
+  const image = school.branding?.cover?.url ? `${base}${school.branding.cover.url}` : school.branding?.logo?.url ? `${base}${school.branding.logo.url}` : "";
+  document.title = `${name} — ${school.institutionCategory ? String(school.institutionCategory).replace(/_/g, " ") : "Institution"}`;
+  setMeta("name", "description", description);
+  setMeta("property", "og:title", `${name} | BIG SCHOOLS`);
+  setMeta("property", "og:description", description);
+  setMeta("property", "og:type", "website");
+  setMeta("property", "og:url", canonical);
+  setMeta("property", "og:site_name", name);
+  if (image) setMeta("property", "og:image", image);
+  setMeta("name", "twitter:card", "summary_large_image");
+  setMeta("name", "twitter:title", name);
+  setMeta("name", "twitter:description", description);
+  if (image) setMeta("name", "twitter:image", image);
+  let link = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "canonical";
+    document.head.appendChild(link);
+  }
+  link.href = canonical;
+
+  let ld = document.getElementById("institution-jsonld") as HTMLScriptElement | null;
+  if (!ld) {
+    ld = document.createElement("script");
+    ld.id = "institution-jsonld";
+    ld.type = "application/ld+json";
+    document.head.appendChild(ld);
+  }
+  const data: any = {
+    "@context": "https://schema.org",
+    "@type": school.institutionType === "university" || school.institutionType === "college" ? "CollegeOrUniversity" : "EducationalOrganization",
+    name,
+    url: canonical,
+    description,
+    logo: school.branding?.logo?.url ? `${base}${school.branding.logo.url}` : undefined,
+    image: image || undefined,
+    email: school.contactEmail || undefined,
+    telephone: school.contactPhone || undefined,
+    address: [school.address, school.district, school.region, school.country].filter(Boolean).join(", ") || undefined,
+    sameAs: Object.values(school.social || {}).flat().filter((v: any) => typeof v === "string" && v.startsWith("http")),
+  };
+  ld.textContent = JSON.stringify(data);
+}
+
 export default function SchoolProfile() {
   const { slug } = useParams<{ slug: string }>();
-  const [school, setSchool] = useState<School | null>(null);
+  const [school, setSchool] = useState<any>(null);
   const [intakes, setIntakes] = useState<Intake[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,27 +97,31 @@ export default function SchoolProfile() {
   useEffect(() => {
     if (!slug) return;
     let active = true;
+    setLoading(true);
+    setError(null);
+    setSchool(null);
     (async () => {
       try {
         const res = await api(`/public/schools/${slug}`);
         if (!active) return;
-        setSchool(res.school || null);
+        const loaded = res.school || null;
         const [intakeRes, courseRes] = await Promise.all([
           api(`/public/schools/${slug}/intakes`).catch(() => ({ intakes: [] })),
           api(`/public/schools/${slug}/courses`).catch(() => ({ courses: [] })),
         ]);
         if (!active) return;
-        setIntakes(intakeRes.intakes || []);
+        const loadedIntakes = intakeRes.intakes || [];
+        setSchool(loaded);
+        setIntakes(loadedIntakes);
         setCourses(courseRes.courses || []);
+        if (loaded) updateSeo({ ...loaded, intakes: loadedIntakes });
       } catch (e: any) {
         if (active) setError(e?.message || "School not found");
       } finally {
         if (active) setLoading(false);
       }
     })();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [slug]);
 
   async function submitInquiry(e: FormEvent) {
@@ -97,7 +136,7 @@ export default function SchoolProfile() {
         body: JSON.stringify(inquiry),
       });
       setInquiry({ name: "", email: "", phone: "", subject: "", message: "" });
-      setInquiryMsg("Your message was sent to the school.");
+      setInquiryMsg("Your message was sent to the institution.");
     } catch (err: any) {
       setInquiryErr(err?.message || "Could not send your message.");
     } finally {
@@ -105,169 +144,50 @@ export default function SchoolProfile() {
     }
   }
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center">Loading…</div>;
-  if (error || !school) return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="text-center">
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">School Not Found</h1>
-        <p className="text-gray-600 mb-4">{error}</p>
-        <Link to="/schools" className="text-primary hover:underline">Back to directory</Link>
+  if (loading) {
+    return <div className="min-h-screen flex items-center justify-center bg-[#F5F8FD] text-slate-600">Loading institution…</div>;
+  }
+  if (error || !school) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F5F8FD] px-4">
+        <div className="max-w-md text-center">
+          <h1 className="text-2xl font-extrabold text-slate-900 mb-2">Institution page not found</h1>
+          <p className="text-slate-600 mb-5">This institution page is not published or the address has changed.</p>
+          <Link to="/schools" className="inline-flex rounded-lg bg-brand px-5 py-3 text-sm font-semibold text-white">Back to the institution directory</Link>
+        </div>
       </div>
+    );
+  }
+
+  const primary = school.branding?.primaryColor || "#092C70";
+
+  const inquirySlot = (
+    <div>
+      <h3 className="text-lg font-bold text-slate-900">Send an enquiry</h3>
+      <p className="mt-1 text-sm text-slate-600">Send a general message to the institution office.</p>
+      {inquiryMsg ? <div className="mt-3 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{inquiryMsg}</div> : null}
+      {inquiryErr ? <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{inquiryErr}</div> : null}
+      <form onSubmit={submitInquiry} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+        <input required aria-label="Your name" placeholder="Your name" value={inquiry.name} onChange={(e) => setInquiry({ ...inquiry, name: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900" />
+        <input type="email" aria-label="Email address" placeholder="Email address" value={inquiry.email} onChange={(e) => setInquiry({ ...inquiry, email: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900" />
+        <input aria-label="Phone number" placeholder="Phone number" value={inquiry.phone} onChange={(e) => setInquiry({ ...inquiry, phone: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900" />
+        <input aria-label="Subject" placeholder="Subject" value={inquiry.subject} onChange={(e) => setInquiry({ ...inquiry, subject: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900" />
+        <textarea required rows={4} aria-label="Your message" placeholder="Your message" value={inquiry.message} onChange={(e) => setInquiry({ ...inquiry, message: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 md:col-span-2" />
+        <div className="md:col-span-2">
+          <button type="submit" disabled={sending} className="rounded-lg px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50" style={{ background: primary }}>
+            {sending ? "Sending…" : "Send message"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 
-  const location = [school.district, school.region, school.country].filter(Boolean).join(", ");
-
   return (
-    <div className="min-h-screen bg-[var(--color-ivory)]">
-      <header className="bg-white shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <Link to="/" className="text-xl font-bold text-brand">Big Schools</Link>
-          <div className="space-x-4">
-            <Link to="/schools" className="text-sm text-gray-600 hover:text-gray-900">Directory</Link>
-            <Link to="/login" className="text-sm text-gray-600 hover:text-gray-900">Login</Link>
-            <Link to="/register" className="text-sm text-gray-600 hover:text-gray-900">Register School</Link>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-4xl mx-auto px-4 py-8 space-y-6">
-        <div className="bg-white rounded-[var(--radius-card)] shadow p-8">
-          <div className="flex items-center gap-4 mb-6">
-            {school.branding?.logoUrl && (
-              <img src={school.branding.logoUrl} alt={school.name} className="w-20 h-20 object-contain" />
-            )}
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900">{school.name}</h1>
-              <p className="text-gray-500 capitalize">{school.institutionType.replace("_", " ")}</p>
-            </div>
-          </div>
-
-          {school.description && <p className="text-gray-700 mb-6">{school.description}</p>}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-            {school.address && (
-              <div>
-                <h3 className="text-sm font-semibold text-gray-500 uppercase mb-1">Address</h3>
-                <p className="text-gray-900">{school.address}</p>
-              </div>
-            )}
-            {location && (
-              <div>
-                <h3 className="text-sm font-semibold text-gray-500 uppercase mb-1">Location</h3>
-                <p className="text-gray-900">{location}</p>
-              </div>
-            )}
-            {school.contactEmail && (
-              <div>
-                <h3 className="text-sm font-semibold text-gray-500 uppercase mb-1">Email</h3>
-                <a href={`mailto:${school.contactEmail}`} className="text-brand hover:underline">{school.contactEmail}</a>
-              </div>
-            )}
-            {school.contactPhone && (
-              <div>
-                <h3 className="text-sm font-semibold text-gray-500 uppercase mb-1">Phone</h3>
-                <a href={`tel:${school.contactPhone}`} className="text-brand hover:underline">{school.contactPhone}</a>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-[var(--radius-card)] shadow p-8">
-          <h2 className="text-xl font-semibold text-gray-900 mb-3">Admissions</h2>
-          {school.admissionsOpen ? (
-            <>
-              <p className="text-gray-600 mb-4">This school is currently accepting applications.</p>
-              {intakes.length > 0 && (
-                <div className="space-y-3 mb-5">
-                  {intakes.map((i) => (
-                    <div key={i.id} className="rounded-lg border border-border p-4">
-                      <p className="font-semibold text-text">{i.name}{i.term ? ` · ${i.term}` : ""}</p>
-                      {i.admissionFee > 0 && (
-                        <p className="text-sm text-text-muted mt-1">Admission fee: {i.currency} {i.admissionFee.toLocaleString()}</p>
-                      )}
-                      {(i.openDate || i.closeDate) && (
-                        <p className="text-sm text-text-muted mt-1">
-                          {i.openDate ? `Opens ${i.openDate}` : ""}{i.openDate && i.closeDate ? " · " : ""}{i.closeDate ? `Closes ${i.closeDate}` : ""}
-                        </p>
-                      )}
-                      {i.requiredDocuments.length > 0 && (
-                        <p className="text-sm text-text-muted mt-1">Documents: {i.requiredDocuments.join(", ")}</p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <Link
-                to={`/schools/${school.slug}/apply`}
-                className="inline-block bg-brand text-white rounded-lg px-6 py-2.5 font-medium hover:bg-brand-dark"
-              >
-                Apply Now
-              </Link>
-            </>
-          ) : (
-            <p className="text-gray-600">This school is not accepting online applications right now.</p>
-          )}
-        </div>
-
-        <div className="bg-white rounded-[var(--radius-card)] shadow p-8">
-          <div className="flex items-center justify-between gap-3 mb-3">
-            <h2 className="text-xl font-semibold text-gray-900">Public courses and learning</h2>
-            <Link to={`/schools/${school.slug}/lms`} className="text-sm text-brand hover:underline">
-              Open public LMS
-            </Link>
-          </div>
-          {courses.length === 0 ? (
-            <p className="text-gray-600">This school has not published public courses yet.</p>
-          ) : (
-            <ul className="space-y-3">
-              {courses.slice(0, 4).map((c) => (
-                <li key={c.id} className="rounded-lg border border-border p-4">
-                  <p className="font-semibold text-text">{c.title}</p>
-                  {c.description && <p className="text-sm text-text-muted mt-1">{c.description}</p>}
-                  {c.resources && c.resources.length > 0 && (
-                    <p className="text-xs text-text-muted mt-1">{c.resources.length} public resource(s)</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {(school.announcements?.length ?? 0) > 0 && (
-          <div className="bg-white rounded-[var(--radius-card)] shadow p-8">
-            <h2 className="text-xl font-semibold text-gray-900 mb-3">School announcements</h2>
-            <ul className="space-y-4">
-              {school.announcements!.map((a) => (
-                <li key={a.id} className="border-b border-border pb-3 last:border-0 last:pb-0">
-                  <p className="font-semibold text-text">{a.title}</p>
-                  <p className="text-sm text-text-muted whitespace-pre-wrap mt-1">{a.body}</p>
-                  <p className="text-xs text-text-muted mt-1">{new Date(a.published_at).toLocaleDateString()}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <div className="bg-white rounded-[var(--radius-card)] shadow p-8">
-          <h2 className="text-xl font-semibold text-gray-900 mb-1">Contact the school</h2>
-          <p className="text-sm text-gray-600 mb-4">Send a general enquiry to the school office.</p>
-          {inquiryMsg && <div className="mb-3 rounded-lg bg-green-50 text-green-800 px-3 py-2 text-sm">{inquiryMsg}</div>}
-          {inquiryErr && <div className="mb-3 rounded-lg bg-red-50 text-red-700 px-3 py-2 text-sm">{inquiryErr}</div>}
-          <form onSubmit={submitInquiry} className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <input required placeholder="Your name" value={inquiry.name} onChange={(e) => setInquiry({ ...inquiry, name: e.target.value })} className="border rounded-lg px-3 py-2 w-full" />
-            <input type="email" placeholder="Email address" value={inquiry.email} onChange={(e) => setInquiry({ ...inquiry, email: e.target.value })} className="border rounded-lg px-3 py-2 w-full" />
-            <input placeholder="Phone number" value={inquiry.phone} onChange={(e) => setInquiry({ ...inquiry, phone: e.target.value })} className="border rounded-lg px-3 py-2 w-full" />
-            <input placeholder="Subject" value={inquiry.subject} onChange={(e) => setInquiry({ ...inquiry, subject: e.target.value })} className="border rounded-lg px-3 py-2 w-full" />
-            <textarea required rows={4} placeholder="Your message" value={inquiry.message} onChange={(e) => setInquiry({ ...inquiry, message: e.target.value })} className="border rounded-lg px-3 py-2 w-full md:col-span-2" />
-            <div className="md:col-span-2">
-              <button type="submit" disabled={sending} className="bg-brand text-white rounded-lg px-6 py-2.5 font-medium hover:bg-brand-dark disabled:opacity-50">
-                {sending ? "Sending…" : "Send message"}
-              </button>
-            </div>
-          </form>
-        </div>
-      </main>
-    </div>
+    <InstitutionSite
+      school={{ ...school, intakes }}
+      courses={courses}
+      resolveMedia={(asset) => asset?.url || ""}
+      inquirySlot={inquirySlot}
+    />
   );
 }

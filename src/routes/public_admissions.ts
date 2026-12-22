@@ -50,10 +50,10 @@ async function publicAdmissionsTenant(c: any, slug: string | null | undefined) {
   if (!slug) return { error: "school is required", status: 400 } as const;
   const t = await first<any>(
     c.env.DB,
-    "SELECT id, is_public_listing, admissions_open FROM tenants WHERE slug = ?",
+    "SELECT id, is_public_listing, admissions_open, public_page_status FROM tenants WHERE slug = ?",
     [slug],
   );
-  if (!t || t.is_public_listing !== 1) return { error: "school not found", status: 404 } as const;
+  if (!t || t.is_public_listing !== 1 || t.public_page_status !== "published") return { error: "school not found", status: 404 } as const;
   if (t.admissions_open !== 1) return { error: "admissions are closed for this school", status: 403 } as const;
   return { tenant: t } as const;
 }

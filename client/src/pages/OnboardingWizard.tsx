@@ -194,6 +194,14 @@ export default function OnboardingWizard() {
         </div>
       </div>
 
+      <Card className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="font-semibold text-brand">Institution profile and public landing page</p>
+          <p className="text-sm text-text-muted">Add your institution identity, logo, campus photos, programmes and admissions information. You can do this now or later; it is optional for activation.</p>
+        </div>
+        <a href="/institution-setup" className="inline-flex shrink-0 items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white">Open institution profile</a>
+      </Card>
+
       <Card className="p-4">
         <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
           <div className="h-full bg-brand transition-all" style={{ width: `${progress}%` }} />

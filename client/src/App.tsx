@@ -12,6 +12,7 @@ import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import RegisterSchool from "./pages/RegisterSchool";
 import OnboardingWizard from "./pages/OnboardingWizard";
+import InstitutionSetup from "./pages/InstitutionSetup";
 import Workforce from "./pages/Workforce";
 import AcceptInvitation from "./pages/AcceptInvitation";
 import Dashboard from "./pages/Dashboard";
@@ -66,6 +67,8 @@ export default function App() {
         <Route path="/settings" element={<Settings />} />
         <Route path="/org" element={<Org />} />
         <Route path="/onboarding" element={<OnboardingWizard />} />
+        <Route path="/institution-setup" element={<InstitutionSetup />} />
+        <Route path="/institution" element={<InstitutionSetup />} />
         <Route path="/workforce" element={<Workforce />} />
         <Route path="/academics" element={<Academics />} />
         <Route path="/operations" element={<Operations />} />

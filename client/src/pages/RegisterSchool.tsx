@@ -130,7 +130,7 @@ export default function RegisterSchool() {
         roleCode: form.roleCode,
         legalAcceptance,
       });
-      nav("/dashboard");
+      nav("/institution-setup");
     } catch (e: any) { setErr(failureMessage(e)); }
     finally { setLoading(false); }
   };

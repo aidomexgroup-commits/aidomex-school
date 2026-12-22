@@ -2,15 +2,14 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
+import { buildProfile, streamAsset } from "./institution";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
-
-const PUBLIC_TENANT_COLUMNS = `id, slug, name, branding_json, custom_domain, public_description, public_contact_email, public_contact_phone, public_address, public_country, public_region, public_district, institution_type, admissions_open, is_public_listing`;
 
 async function findPublicTenant(c: any, slug: string) {
   return first<any>(
     c.env.DB,
-    `SELECT ${PUBLIC_TENANT_COLUMNS} FROM tenants WHERE slug = ? AND is_public_listing = 1`,
+    "SELECT * FROM tenants WHERE slug = ? AND is_public_listing = 1 AND public_page_status = 'published'",
     [slug],
   );
 }
@@ -23,26 +22,134 @@ const inquirySchema = z.object({
   message: z.string().trim().min(2).max(4000),
 });
 
-// Public school search — only returns opted-in schools
+function publicAsset(a: any) {
+  return {
+    id: a.id,
+    kind: a.kind,
+    url: `/api/public/media/${a.id}`,
+    fileName: a.file_name,
+    mimeType: a.mime_type,
+    sizeBytes: a.size_bytes,
+    width: a.width,
+    height: a.height,
+    category: a.category,
+    caption: a.caption,
+    description: a.description,
+    altText: a.alt_text,
+    sortOrder: a.sort_order,
+    isCover: a.is_cover === 1,
+  };
+}
+
+async function loadPublicMedia(db: D1Database, tenantId: string) {
+  const rows = await all<any>(
+    db,
+    "SELECT * FROM tenant_media_assets WHERE tenant_id = ? ORDER BY CASE WHEN kind = 'gallery' THEN 1 ELSE 0 END, sort_order, created_at",
+    [tenantId],
+  );
+  return rows.map(publicAsset);
+}
+
+function publicSchool(row: any, media: any[], announcements: any[] = []) {
+  const profile = buildProfile(row, []);
+  const byKind = (kind: string) => media.find((m) => m.kind === kind) || null;
+  const gallery = media.filter((m) => m.kind === "gallery");
+  const admissions = profile.admissions;
+  const applyUrl = row.admissions_open === 1 ? `/schools/${row.slug}/apply` : null;
+  const externalApply = admissions.applicationUrl || null;
+  let cta: { type: string; label: string; href: string | null } = { type: "none", label: "", href: null };
+  if (admissions.ctaType === "apply") {
+    const href = applyUrl || externalApply;
+    cta = { type: "apply", label: admissions.ctaLabel || "Apply for admission", href };
+  } else if (admissions.ctaType === "request_info" || admissions.ctaType === "contact_admissions") {
+    cta = {
+      type: admissions.ctaType,
+      label: admissions.ctaLabel || (admissions.ctaType === "request_info" ? "Request information" : "Contact admissions"),
+      href: "#enquiry",
+    };
+  } else if (admissions.ctaType === "visit") {
+    cta = { type: "visit", label: admissions.ctaLabel || "Visit our institution", href: admissions.ctaUrl || "#contact" };
+  }
+
+  const logo = byKind("logo");
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    shortName: row.short_name || null,
+    tagline: row.brand_tagline || null,
+    motto: row.brand_motto || null,
+    branding: {
+      tagline: row.brand_tagline || "",
+      motto: row.brand_motto || "",
+      primaryColor: profile.branding.primaryColor,
+      secondaryColor: profile.branding.secondaryColor,
+      accentColor: profile.branding.accentColor,
+      fontPreference: profile.branding.fontPreference,
+      logoPresentation: profile.branding.logoPresentation,
+      headerStyle: profile.branding.headerStyle,
+      logo: byKind("logo"),
+      altLogo: byKind("alt_logo"),
+      emblem: byKind("emblem"),
+      favicon: byKind("favicon"),
+      cover: byKind("cover"),
+      background: byKind("background"),
+      logoUrl: logo?.url || null,
+    },
+    general: profile.general,
+    about: profile.about,
+    academics: profile.academics,
+    admissions: { ...admissions, prospectus: byKind("prospectus") },
+    social: profile.social,
+    gallery,
+    page: {
+      status: profile.page.status,
+      sections: profile.page.sections,
+      hiddenSections: profile.page.hiddenSections,
+      publishedAt: profile.page.publishedAt,
+      customDomain: row.custom_domain || null,
+    },
+    cta,
+    // Backwards-compatible fields used by the directory and older clients.
+    customDomain: row.custom_domain || null,
+    description: profile.about.shortIntro || row.public_description || null,
+    contactEmail: row.official_email || row.public_contact_email || null,
+    contactPhone: row.official_phone || row.public_contact_phone || null,
+    address: row.physical_address || row.public_address || null,
+    country: row.public_country || null,
+    region: row.public_region || null,
+    district: row.public_district || null,
+    institutionType: row.institution_type || "other",
+    institutionCategory: row.institution_category || "school",
+    admissionsOpen: row.admissions_open === 1,
+    announcements,
+  };
+}
+
+// Public institution search — only published, opted-in institutions.
 app.get("/schools", async (c) => {
   const q = (c.req.query("q") || "").trim();
   const type = c.req.query("type") || "";
-  const level = c.req.query("level") || "";
+  const category = c.req.query("category") || "";
   const country = c.req.query("country") || "";
   const region = c.req.query("region") || "";
   const district = c.req.query("district") || "";
   const admissionsOpen = c.req.query("admissionsOpen");
 
-  let sql = `SELECT ${PUBLIC_TENANT_COLUMNS} FROM tenants WHERE is_public_listing = 1`;
+  let sql = "SELECT * FROM tenants WHERE is_public_listing = 1 AND public_page_status = 'published'";
   const params: any[] = [];
 
   if (q) {
-    sql += " AND (name LIKE ? OR public_description LIKE ?)";
-    params.push(`%${q}%`, `%${q}%`);
+    sql += " AND (name LIKE ? OR short_name LIKE ? OR public_description LIKE ?)";
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
   if (type) {
     sql += " AND institution_type = ?";
     params.push(type);
+  }
+  if (category) {
+    sql += " AND institution_category = ?";
+    params.push(category);
   }
   if (country) {
     sql += " AND public_country = ?";
@@ -62,60 +169,78 @@ app.get("/schools", async (c) => {
 
   sql += " ORDER BY name LIMIT 100";
   const rows = await all<any>(c.env.DB, sql, params);
+  let logoRows: any[] = [];
+  if (rows.length) {
+    const placeholders = rows.map(() => "?").join(",");
+    logoRows = await all<any>(
+      c.env.DB,
+      `SELECT id, tenant_id FROM tenant_media_assets WHERE kind = 'logo' AND tenant_id IN (${placeholders})`,
+      rows.map((r) => r.id),
+    );
+  }
+  const logoByTenant = new Map(logoRows.map((r) => [r.tenant_id, `/api/public/media/${r.id}`]));
 
   const schools = rows.map((r) => ({
     id: r.id,
     slug: r.slug,
     name: r.name,
-    branding: r.branding_json ? JSON.parse(r.branding_json) : {},
+    shortName: r.short_name || null,
+    tagline: r.brand_tagline || null,
+    branding: {
+      primaryColor: r.brand_primary || "#092C70",
+      secondaryColor: r.brand_secondary || "#0753C8",
+      accentColor: r.brand_accent || "#F9B900",
+      logoUrl: logoByTenant.get(r.id) || null,
+    },
     description: r.public_description,
-    contactEmail: r.public_contact_email,
-    contactPhone: r.public_contact_phone,
-    address: r.public_address,
+    contactEmail: r.official_email || r.public_contact_email,
+    contactPhone: r.official_phone || r.public_contact_phone,
+    address: r.physical_address || r.public_address,
     country: r.public_country,
     region: r.public_region,
     district: r.public_district,
     institutionType: r.institution_type,
+    institutionCategory: r.institution_category || "school",
     admissionsOpen: r.admissions_open === 1,
   }));
 
   return c.json({ schools });
 });
 
-// Public school profile — only returns opted-in schools
+// Public institution landing page data — published institutions only.
 app.get("/schools/:slug", async (c) => {
   const slug = c.req.param("slug");
   const row = await findPublicTenant(c, slug);
   if (!row) return c.json({ error: "not found" }, 404);
 
-  const announcements = await all<any>(
-    c.env.DB,
-    "SELECT id, title, body, audience, published_at FROM announcements WHERE tenant_id = ? AND audience = 'public' ORDER BY published_at DESC LIMIT 10",
-    [row.id],
-  );
+  const [media, announcements] = await Promise.all([
+    loadPublicMedia(c.env.DB, row.id),
+    all<any>(
+      c.env.DB,
+      "SELECT id, title, body, audience, published_at FROM announcements WHERE tenant_id = ? AND audience = 'public' ORDER BY published_at DESC LIMIT 10",
+      [row.id],
+    ),
+  ]);
 
-  const school = {
-    id: row.id,
-    slug: row.slug,
-    name: row.name,
-    branding: row.branding_json ? JSON.parse(row.branding_json) : {},
-    customDomain: row.custom_domain,
-    description: row.public_description,
-    contactEmail: row.public_contact_email,
-    contactPhone: row.public_contact_phone,
-    address: row.public_address,
-    country: row.public_country,
-    region: row.public_region,
-    district: row.public_district,
-    institutionType: row.institution_type,
-    admissionsOpen: row.admissions_open === 1,
-    announcements,
-  };
-
-  return c.json({ school });
+  return c.json({ school: publicSchool(row, media, announcements) });
 });
 
-// Public admission intakes for a school
+// Public media streaming. Draft or unpublished pages never expose their media.
+app.get("/media/:id", async (c) => {
+  const asset = await first<any>(
+    c.env.DB,
+    `SELECT a.* FROM tenant_media_assets a
+       JOIN tenants t ON t.id = a.tenant_id
+      WHERE a.id = ? AND t.is_public_listing = 1 AND t.public_page_status = 'published'`,
+    [c.req.param("id")],
+  );
+  if (!asset) return c.json({ error: "not found" }, 404);
+  const obj = await c.env.FILES.get(asset.r2_key);
+  if (!obj) return c.json({ error: "not found" }, 404);
+  return streamAsset(asset, obj, true);
+});
+
+// Public admission intakes for an institution.
 app.get("/schools/:slug/intakes", async (c) => {
   const tenant = await findPublicTenant(c, c.req.param("slug"));
   if (!tenant) return c.json({ error: "not found" }, 404);
@@ -147,8 +272,7 @@ app.get("/schools/:slug/intakes", async (c) => {
   return c.json({ intakes, admissionsOpen: tenant.admissions_open === 1 });
 });
 
-// Public LMS course catalogue for a school. Only courses and resources the
-// school has marked as public are visible.
+// Public LMS catalogue for an institution (explicitly marked public only).
 app.get("/schools/:slug/courses", async (c) => {
   const tenant = await findPublicTenant(c, c.req.param("slug"));
   if (!tenant) return c.json({ error: "not found" }, 404);
@@ -191,7 +315,7 @@ app.get("/schools/:slug/courses", async (c) => {
   return c.json({ courses });
 });
 
-// Public inquiry to a school (general public engagement).
+// Public enquiry to an institution.
 app.post("/schools/:slug/inquiries", async (c) => {
   const tenant = await findPublicTenant(c, c.req.param("slug"));
   if (!tenant) return c.json({ error: "not found" }, 404);
