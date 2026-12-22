@@ -79,7 +79,7 @@ a { color: inherit; text-decoration: none; }
   min-height: min(88vh, 940px);
   background-image:
     linear-gradient(to bottom, rgba(18, 61, 50, 0.25) 0%, transparent 60%),
-    url("/assets/approved/Sunlit%20Modern%20School%20Courtyard.png");
+    url("/assets/approved/approved-campus-1280.webp");
   background-size: cover;
   background-position: center center;
   background-repeat: no-repeat;

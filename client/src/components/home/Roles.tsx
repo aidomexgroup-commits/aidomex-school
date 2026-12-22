@@ -1,5 +1,5 @@
 import { SectionHeading } from "./primitives";
-import { roles } from "./images";
+import { fallbackSrc, roles, srcSet } from "./images";
 
 const cards = [
   { key: "owner", name: "School Owner", desc: "Oversees the whole school, approves plans and manages academic, financial and operational records." },
@@ -28,7 +28,9 @@ export default function Roles() {
             return (
               <article key={c.key} className="overflow-hidden rounded-[var(--radius-card)] border border-border/70 bg-surface shadow-[var(--shadow-card)] transition hover:-translate-y-1 hover:shadow-xl">
                 <img
-                  src={`/assets/images/home/${img.slug}-960.webp`}
+                  src={fallbackSrc(img)}
+                  srcSet={srcSet(img)}
+                  sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
                   alt={img.alt}
                   width={640}
                   height={800}

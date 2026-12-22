@@ -1,5 +1,5 @@
 import { SectionHeading } from "./primitives";
-import { curriculumImages } from "./images";
+import { curriculumImages, fallbackSrc, srcSet } from "./images";
 
 export default function CurriculumSection() {
   return (
@@ -19,7 +19,9 @@ export default function CurriculumSection() {
           ].map((x) => (
             <figure key={x.img.slug} className="overflow-hidden rounded-[var(--radius-card)] border border-border/70 bg-surface shadow-[var(--shadow-card)]">
               <img
-                src={`/assets/images/home/${x.img.slug}-1280.webp`}
+                src={fallbackSrc(x.img)}
+                srcSet={srcSet(x.img)}
+                sizes="(min-width: 1024px) 33vw, 100vw"
                 alt={x.img.alt}
                 width={1280}
                 height={720}

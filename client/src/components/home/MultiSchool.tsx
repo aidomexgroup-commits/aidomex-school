@@ -1,5 +1,5 @@
 import { SectionHeading } from "./primitives";
-import { multiSchoolImage } from "./images";
+import { fallbackSrc, multiSchoolImage, srcSet } from "./images";
 
 export default function MultiSchool() {
   return (
@@ -39,7 +39,9 @@ export default function MultiSchool() {
           </div>
           <figure className="overflow-hidden rounded-[var(--radius-card)] border border-border/70 bg-surface shadow-[var(--shadow-card)]">
             <img
-              src={`/assets/images/home/${multiSchoolImage.slug}-1280.webp`}
+              src={fallbackSrc(multiSchoolImage)}
+              srcSet={srcSet(multiSchoolImage)}
+              sizes="(min-width: 1024px) 50vw, 100vw"
               alt={multiSchoolImage.alt}
               width={1280}
               height={720}

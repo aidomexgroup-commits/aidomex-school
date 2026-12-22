@@ -43,11 +43,11 @@ export const pillars = {
 export const roles = {
   owner: portrait("school-owner", "An African school proprietor standing confidently in a teal polo shirt"),
   headTeacher: portrait("head-teacher", "An African head teacher smiling with her arms folded in a bright office"),
-  teacher: wide("teacher-classroom", "A teacher explaining a geometry lesson at a chalkboard"),
-  bursar: wide("digital-learning", "Hands working on a laptop keyboard in a school office"),
+  teacher: wide("teacher-chalkboard", "An African teacher writing on a chalkboard while learners follow along"),
+  bursar: wide("bursar-office", "A school bursar reviewing fee receipts and a ledger at a desk with a laptop"),
   parent: portrait("mother-daughter", "A mother holding her daughter close outside their home in Abuja"),
   learner: portrait("learner-portrait", "A smiling Ghanaian schoolboy giving a peace sign"),
-  admissions: wide("pupils-closeup", "Primary school pupils in green and yellow uniforms"),
+  admissions: wide("admissions-reception", "An admissions officer speaking with a parent at a school reception desk"),
   platformAdmin: portrait("tech-learner", "A young African technologist holding a laptop"),
 };
 

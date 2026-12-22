@@ -1,5 +1,5 @@
 import { SectionHeading } from "./primitives";
-import { parentImage, portfolioImage } from "./images";
+import { fallbackSrc, parentImage, portfolioImage, srcSet } from "./images";
 
 export default function ParentsSection() {
   return (
@@ -14,7 +14,9 @@ export default function ParentsSection() {
         <div className="mt-14 grid items-center gap-10 lg:grid-cols-2">
           <figure className="overflow-hidden rounded-[var(--radius-card)] border border-border/70 bg-surface shadow-[var(--shadow-card)]">
             <img
-              src={`/assets/images/home/${parentImage.slug}-960.webp`}
+              src={fallbackSrc(parentImage)}
+              srcSet={srcSet(parentImage)}
+              sizes="(min-width: 1024px) 50vw, 100vw"
               alt={parentImage.alt}
               width={640}
               height={800}
@@ -49,7 +51,9 @@ export default function ParentsSection() {
         </div>
         <figure className="mt-10 overflow-hidden rounded-[var(--radius-card)] border border-border/70 bg-surface shadow-[var(--shadow-card)] lg:max-w-md">
           <img
-            src={`/assets/images/home/${portfolioImage.slug}-960.webp`}
+            src={fallbackSrc(portfolioImage)}
+            srcSet={srcSet(portfolioImage)}
+            sizes="(min-width: 1024px) 448px, 100vw"
             alt={portfolioImage.alt}
             width={640}
             height={800}

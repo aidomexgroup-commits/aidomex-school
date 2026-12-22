@@ -529,9 +529,9 @@
     "slug": "approved-campus",
     "section": "hero",
     "files": [
-      "/assets/assets/approved/approved-campus-480.webp",
-      "/assets/assets/approved/approved-campus-768.webp",
-      "/assets/assets/approved/approved-campus-1280.webp"
+      "/assets/approved/approved-campus-480.webp",
+      "/assets/approved/approved-campus-768.webp",
+      "/assets/approved/approved-campus-1280.webp"
     ],
     "widths": [
       480,
