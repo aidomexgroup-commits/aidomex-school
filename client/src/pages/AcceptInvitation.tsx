@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, setToken, setTenantSlug } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import Button from "../components/ui/Button";
@@ -19,6 +19,15 @@ export default function AcceptInvitation() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [agreed, setAgreed] = useState({ terms: false, privacy: false });
+  const allAgreed = agreed.terms && agreed.privacy;
+  const legalAcceptance = {
+    accepted: allAgreed,
+    documents: [
+      ...(agreed.terms ? [{ id: "terms", version: "1.0" }] : []),
+      ...(agreed.privacy ? [{ id: "privacy", version: "1.0" }] : []),
+    ],
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,7 +35,7 @@ export default function AcceptInvitation() {
     try {
       const d = await api("/auth/accept-invitation", {
         method: "POST",
-        body: JSON.stringify({ token, password: form.password, fullName: form.fullName || undefined }),
+        body: JSON.stringify({ token, password: form.password, fullName: form.fullName || undefined, legalAcceptance }),
       });
       setToken(d.token);
       setTenantSlug(d.tenant.slug);
@@ -51,7 +60,7 @@ export default function AcceptInvitation() {
     setError(""); setLoading(true);
     try {
       await verifyEmailCode(email, code.trim());
-      await applyInvitation(token);
+      await applyInvitation(token, legalAcceptance);
       nav("/workforce");
     } catch (err: any) { setError(err.message); }
     finally { setLoading(false); }
@@ -63,6 +72,19 @@ export default function AcceptInvitation() {
         <h1 className="text-2xl font-bold text-brand text-center mb-1">Accept your invitation</h1>
         <p className="text-sm text-text-muted text-center mb-5">Join your school workspace on BIG SCHOOLS.</p>
         <Card className="p-6">
+          {token && (
+            <div className="mb-4 rounded-lg border border-border p-3 space-y-2">
+              <p className="text-xs font-semibold text-text">Required legal documents</p>
+              <label className="flex items-start gap-2 text-xs text-text-muted">
+                <input type="checkbox" checked={agreed.terms} onChange={(e) => setAgreed({ ...agreed, terms: e.target.checked })} className="mt-0.5" />
+                <span>I have read and accept the <Link to="/legal/terms" target="_blank" className="text-brand underline">Terms and Conditions</Link> (version 1.0).</span>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-text-muted">
+                <input type="checkbox" checked={agreed.privacy} onChange={(e) => setAgreed({ ...agreed, privacy: e.target.checked })} className="mt-0.5" />
+                <span>I have read and accept the <Link to="/legal/privacy" target="_blank" className="text-brand underline">Privacy Policy</Link> (version 1.0).</span>
+              </label>
+            </div>
+          )}
           {!token ? (
             <p className="text-sm text-red-600">This link is missing its invitation token.</p>
           ) : mode === "password" ? (
@@ -70,7 +92,7 @@ export default function AcceptInvitation() {
               <Input placeholder="Your full name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
               <Input type="password" placeholder="Choose a password (min 8)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
               {error && <p className="text-sm text-red-600">{error}</p>}
-              <Button className="w-full" disabled={loading}>{loading ? "Joining…" : "Join school"}</Button>
+              <Button className="w-full" disabled={loading || !allAgreed}>{loading ? "Joining…" : allAgreed ? "Join school" : "Accept legal documents to continue"}</Button>
             </form>
           ) : step === "email" ? (
             <form onSubmit={sendCode} className="space-y-4">
@@ -92,7 +114,7 @@ export default function AcceptInvitation() {
                 required
               />
               {error && <p className="text-sm text-red-600">{error}</p>}
-              <Button className="w-full" disabled={loading || code.length !== 6}>{loading ? "Joining…" : "Verify and join"}</Button>
+              <Button className="w-full" disabled={loading || code.length !== 6 || !allAgreed}>{loading ? "Joining…" : "Verify and join"}</Button>
               <button type="button" className="text-sm text-text-muted hover:underline" onClick={() => { setStep("email"); setCode(""); setError(""); setNotice(""); }}>
                 Change email
               </button>

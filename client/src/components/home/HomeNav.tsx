@@ -4,12 +4,10 @@ import BrandLogo from "../BrandLogo";
 
 const links = [
   { label: "Home", href: "#home" },
-  { label: "Platform", href: "#platform" },
-  { label: "Solutions", href: "#solutions" },
-  { label: "Learning & Curriculum", href: "#curriculum" },
   { label: "Features", href: "#features" },
-  { label: "Pricing", href: "#pricing" },
+  { label: "Institutions", href: "#institutions" },
   { label: "About", href: "#about" },
+  { label: "Contact", href: "mailto:info@bigschools.space" },
 ];
 
 export default function HomeNav() {
@@ -57,6 +55,14 @@ export default function HomeNav() {
               {l.label}
             </a>
           ))}
+          <Link
+            to="/schools"
+            className={`text-[13px] font-medium transition-colors ${
+              scrolled ? "text-text-muted hover:text-brand" : "text-white/85 hover:text-white"
+            }`}
+          >
+            Find a School
+          </Link>
         </nav>
 
         <div className="hidden items-center gap-2 lg:flex">
@@ -66,7 +72,7 @@ export default function HomeNav() {
               scrolled ? "text-brand hover:bg-brand-soft" : "text-white hover:bg-white/10"
             }`}
           >
-            Sign In
+            Login
           </Link>
           <Link
             to="/register"
@@ -103,6 +109,13 @@ export default function HomeNav() {
                 {l.label}
               </a>
             ))}
+            <Link
+              to="/schools"
+              onClick={() => setOpen(false)}
+              className="border-b border-border/60 py-3 text-sm font-medium text-text last:border-0"
+            >
+              Find a School
+            </Link>
             <div className="mt-4 flex gap-3 pb-2">
               <Link
                 to="/login"

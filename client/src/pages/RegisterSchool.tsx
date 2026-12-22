@@ -86,6 +86,18 @@ export default function RegisterSchool() {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [agreed, setAgreed] = useState({ terms: false, privacy: false, service_agreement: false, dpa: false });
+  const legalDocs = [
+    { id: "terms", title: "Terms and Conditions", url: "/legal/terms" },
+    { id: "privacy", title: "Privacy Policy", url: "/legal/privacy" },
+    { id: "service_agreement", title: "School Service Agreement", url: "/legal/service_agreement" },
+    { id: "dpa", title: "Data Processing Agreement", url: "/legal/dpa" },
+  ] as const;
+  const allAgreed = legalDocs.every((d) => agreed[d.id]);
+  const legalAcceptance = {
+    accepted: allAgreed,
+    documents: legalDocs.filter((d) => agreed[d.id]).map((d) => ({ id: d.id, version: "1.0" })),
+  };
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -116,6 +128,7 @@ export default function RegisterSchool() {
         schoolName: form.schoolName,
         adminName: form.adminName,
         roleCode: form.roleCode,
+        legalAcceptance,
       });
       nav("/dashboard");
     } catch (e: any) { setErr(failureMessage(e)); }
@@ -153,9 +166,27 @@ export default function RegisterSchool() {
                   ))}
                 </select>
               </label>
+              <div className="rounded-lg border border-border p-3 space-y-2">
+                <p className="text-xs font-semibold text-text">Required legal documents</p>
+                {legalDocs.map((d) => (
+                  <label key={d.id} className="flex items-start gap-2 text-xs text-text-muted">
+                    <input
+                      type="checkbox"
+                      checked={agreed[d.id]}
+                      onChange={(e) => setAgreed({ ...agreed, [d.id]: e.target.checked })}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      I have read and accept the{" "}
+                      <Link to={d.url} target="_blank" className="text-brand underline">{d.title}</Link>{" "}
+                      (version 1.0).
+                    </span>
+                  </label>
+                ))}
+              </div>
               {err && <p className="text-red-600 text-sm">{err}</p>}
-              <Button disabled={loading} className="w-full">
-                {loading ? "Sending code…" : "Send my verification code"}
+              <Button disabled={loading || !allAgreed} className="w-full">
+                {loading ? "Sending code…" : allAgreed ? "Send my verification code" : "Accept legal documents to continue"}
               </Button>
             </form>
           ) : (

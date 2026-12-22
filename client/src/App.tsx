@@ -3,6 +3,10 @@ import { useAuth } from "./auth/AuthContext";
 import Landing from "./pages/Landing";
 import SchoolDirectory from "./pages/SchoolDirectory";
 import SchoolProfile from "./pages/SchoolProfile";
+import PublicApplyPage from "./pages/PublicApplyPage";
+import PublicLmsPage from "./pages/PublicLmsPage";
+import LegalPage from "./pages/LegalPage";
+import ConsentPage from "./pages/ConsentPage";
 import Login from "./pages/Login";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
@@ -44,6 +48,10 @@ export default function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/schools" element={<SchoolDirectory />} />
       <Route path="/schools/:slug" element={<SchoolProfile />} />
+      <Route path="/schools/:slug/apply" element={<PublicApplyPage />} />
+      <Route path="/schools/:slug/lms" element={<PublicLmsPage />} />
+      <Route path="/legal/:docId" element={<LegalPage />} />
+      <Route path="/consent/:token" element={<ConsentPage />} />
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />

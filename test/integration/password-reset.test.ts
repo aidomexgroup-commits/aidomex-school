@@ -79,6 +79,15 @@ async function createPasswordAccount(mailbox: Mailbox, password = "Pass12345!"):
     adminName: "Reset Owner",
     email,
     password,
+    legalAcceptance: {
+      accepted: true,
+      documents: [
+        { id: "terms", version: "1.0" },
+        { id: "privacy", version: "1.0" },
+        { id: "service_agreement", version: "1.0" },
+        { id: "dpa", version: "1.0" },
+      ],
+    },
   });
   expect(res.status).toBe(202);
   return email;

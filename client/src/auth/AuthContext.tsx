@@ -16,10 +16,10 @@ type Ctx = {
   tenantSlug: string | null;
   loading: boolean;
   login: (email: string, password: string, tenantSlug?: string) => Promise<void>;
-  createSchool: (data: { schoolName: string; adminName?: string; roleCode?: string }) => Promise<void>;
+  createSchool: (data: { schoolName: string; adminName?: string; roleCode?: string; legalAcceptance?: unknown }) => Promise<void>;
   requestEmailCode: (email: string, tenantSlug?: string) => Promise<{ resendAfterSeconds: number }>;
   verifyEmailCode: (email: string, code: string, tenantSlug?: string, fullName?: string) => Promise<OtpResult>;
-  applyInvitation: (inviteToken: string) => Promise<void>;
+  applyInvitation: (inviteToken: string, legalAcceptance?: unknown) => Promise<void>;
   logout: () => Promise<void>;
   setTenant: (slug: string | null) => void;
 };
@@ -57,7 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // School creation requires a verified session: the caller has already
   // completed the email-code step, which on its own grants no school or role.
-  const createSchool = async (data: { schoolName: string; adminName?: string; roleCode?: string }) => {
+  const createSchool = async (data: { schoolName: string; adminName?: string; roleCode?: string; legalAcceptance?: unknown }) => {
     const d = await api("/auth/school/register", { method: "POST", body: JSON.stringify(data) });
     applySession(d.token, d.user, d.tenant.slug);
     setTenantState(d.tenant);
@@ -80,8 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { isNewUser: d.isNewUser, membership: d.membership };
   };
 
-  const applyInvitation = async (inviteToken: string) => {
-    const d = await api("/auth/invitation/accept", { method: "POST", body: JSON.stringify({ token: inviteToken }) });
+  const applyInvitation = async (inviteToken: string, legalAcceptance?: unknown) => {
+    const d = await api("/auth/invitation/accept", { method: "POST", body: JSON.stringify({ token: inviteToken, legalAcceptance }) });
     applySession(d.token, d.user, d.tenant.slug);
     setTenantState(d.tenant);
   };

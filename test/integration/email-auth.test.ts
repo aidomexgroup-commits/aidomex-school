@@ -3,6 +3,22 @@ import { env } from "cloudflare:test";
 import { app } from "../../src/index";
 
 const TEST_SECRET = "integration-test-secret";
+const INSTITUTION_LEGAL = {
+  accepted: true,
+  documents: [
+    { id: "terms", version: "1.0" },
+    { id: "privacy", version: "1.0" },
+    { id: "service_agreement", version: "1.0" },
+    { id: "dpa", version: "1.0" },
+  ],
+};
+const USER_LEGAL = {
+  accepted: true,
+  documents: [
+    { id: "terms", version: "1.0" },
+    { id: "privacy", version: "1.0" },
+  ],
+};
 
 type SentEmail = { to: string; from: string; subject: string; html: string; text: string };
 
@@ -379,7 +395,7 @@ describe("passwordless email authentication", () => {
       mailbox,
       "POST",
       "/api/auth/school/register",
-      { schoolName: `Invite School ${ownerEmail}` },
+      { schoolName: `Invite School ${ownerEmail}`, legalAcceptance: INSTITUTION_LEGAL },
       { token: ownerSession.token },
     );
     expect(register.status).toBe(201);
@@ -404,7 +420,7 @@ describe("passwordless email authentication", () => {
       mailbox,
       "POST",
       "/api/auth/invitation/accept",
-      { token: inviteBody.token },
+      { token: inviteBody.token, legalAcceptance: USER_LEGAL },
       { token: session.token },
     );
     expect(accepted.status).toBe(200);
@@ -433,7 +449,7 @@ describe("passwordless email authentication", () => {
     expect(finance.status).toBe(403);
 
     // The invitation is single use.
-    const again = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: inviteBody.token }, {
+    const again = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: inviteBody.token, legalAcceptance: USER_LEGAL }, {
       token: acceptedBody.token,
     });
     expect(again.status).toBe(409);
@@ -448,7 +464,7 @@ describe("passwordless email authentication", () => {
       { token: owner.token, tenant: owner.tenant.slug },
     );
     const otherToken = ((await otherInvite.json()) as any).token;
-    const wrongAccount = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: otherToken }, {
+    const wrongAccount = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: otherToken, legalAcceptance: USER_LEGAL }, {
       token: acceptedBody.token,
     });
     expect(wrongAccount.status).toBe(403);
@@ -462,7 +478,7 @@ describe("passwordless email authentication", () => {
     const session = (await res.json()) as any;
 
     const schoolName = `Founders Academy ${Date.now()}`;
-    const created = await call(mailbox, "POST", "/api/auth/school/register", { schoolName }, { token: session.token });
+    const created = await call(mailbox, "POST", "/api/auth/school/register", { schoolName, legalAcceptance: INSTITUTION_LEGAL }, { token: session.token });
     expect(created.status).toBe(201);
     const body = (await created.json()) as any;
     expect(body.tenant.slug).toBeTruthy();
@@ -473,7 +489,7 @@ describe("passwordless email authentication", () => {
     });
     expect(onboarding.status).toBe(200);
 
-    const duplicate = await call(mailbox, "POST", "/api/auth/school/register", { schoolName }, { token: body.token });
+    const duplicate = await call(mailbox, "POST", "/api/auth/school/register", { schoolName, legalAcceptance: INSTITUTION_LEGAL }, { token: body.token });
     expect(duplicate.status).toBe(409);
   });
 
@@ -485,6 +501,7 @@ describe("passwordless email authentication", () => {
       adminName: "Legacy Owner",
       email,
       password: "Pass12345!",
+      legalAcceptance: INSTITUTION_LEGAL,
     });
     expect(register.status).toBe(202);
     expect(register.headers.get("deprecation")).toBe("true");
@@ -507,6 +524,7 @@ describe("passwordless email authentication", () => {
       adminName: "Owner",
       email,
       password: "Pass12345!",
+      legalAcceptance: INSTITUTION_LEGAL,
     };
 
     const fresh = await call(mailbox, "POST", "/api/auth/register-school", payload);
@@ -532,7 +550,7 @@ describe("passwordless email authentication", () => {
       mailbox,
       "POST",
       "/api/auth/school/register",
-      { schoolName: `Teacher Founded ${Date.now()}`, roleCode: "teacher" },
+      { schoolName: `Teacher Founded ${Date.now()}`, roleCode: "teacher", legalAcceptance: INSTITUTION_LEGAL },
       { token: session.token },
     );
     expect(attempt.status).toBe(403);
@@ -554,7 +572,7 @@ describe("passwordless email authentication", () => {
       mailbox,
       "POST",
       "/api/auth/school/register",
-      { schoolName: `Headed School ${Date.now()}`, roleCode: "head_teacher" },
+      { schoolName: `Headed School ${Date.now()}`, roleCode: "head_teacher", legalAcceptance: INSTITUTION_LEGAL },
       { token: session.token },
     );
     expect(created.status).toBe(201);

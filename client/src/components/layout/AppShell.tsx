@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import Icon, { type IconName } from "../home/Icon";
+import LegalAcceptanceGate from "../LegalAcceptanceGate";
 
 type NavEntry = { to: string; label: string; icon: IconName };
 
@@ -170,8 +171,13 @@ export default function AppShell() {
           </div>
         )}
         <main className="flex-1 p-4 md:p-6">
-          <Outlet />
-          <footer className="platform-footer mt-8">Powered by Big Schools</footer>
+          <LegalAcceptanceGate>
+            <Outlet />
+          </LegalAcceptanceGate>
+          <footer className="platform-footer mt-8">
+            BIG SCHOOLS · A product of Aidomex Group Ltd ·{" "}
+            <Link to="/legal/terms" className="underline">Legal</Link>
+          </footer>
         </main>
       </div>
     </div>

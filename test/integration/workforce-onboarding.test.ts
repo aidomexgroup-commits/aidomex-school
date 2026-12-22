@@ -195,7 +195,17 @@ describe("workforce & institutional onboarding", () => {
     const accepted = await SELF.fetch("http://localhost/api/auth/accept-invitation", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: invite.json.token, password: "Teacher123!" }),
+      body: JSON.stringify({
+        token: invite.json.token,
+        password: "Teacher123!",
+        legalAcceptance: {
+          accepted: true,
+          documents: [
+            { id: "terms", version: "1.0" },
+            { id: "privacy", version: "1.0" },
+          ],
+        },
+      }),
     });
     expect(accepted.status).toBe(200);
     const acceptedJson = (await accepted.json()) as any;

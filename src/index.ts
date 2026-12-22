@@ -30,6 +30,7 @@ import onboardingRoutes from "./routes/onboarding";
 import workforceRoutes from "./routes/workforce";
 import mfaRoutes from "./routes/mfa";
 import schoolEmailRoutes from "./routes/school_email";
+import legalRoutes from "./routes/legal";
 import publicRoutes from "./routes/public";
 import publicAdmissionsRoutes from "./routes/public_admissions";
 import indexNumbersRoutes from "./routes/index_numbers";
@@ -80,6 +81,7 @@ app.route("/api/workforce", workforceRoutes);
 app.route("/api/mfa", mfaRoutes);
 app.route("/api/school-email", schoolEmailRoutes);
 app.route("/api/sync", syncRoutes);
+app.route("/api/legal", legalRoutes);
 app.route("/api/public", publicRoutes);
 app.route("/api/public/admissions", publicAdmissionsRoutes);
 

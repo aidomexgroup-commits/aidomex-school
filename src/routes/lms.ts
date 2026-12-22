@@ -19,10 +19,26 @@ app.post("/courses", async (c) => {
   const body = await c.req.json().catch(() => null);
   const id = newId("crs");
   const user = c.get("user")!;
-  await run(c.env.DB, "INSERT INTO courses (id, tenant_id, title, description, class_id, subject_id, teacher_user_id) VALUES (?,?,?,?,?,?,?)",
-    [id, t.tenantId, body?.title || "Course", body?.description || null, body?.classId || null, body?.subjectId || null, body?.teacherUserId || user.id]);
+  await run(c.env.DB, "INSERT INTO courses (id, tenant_id, title, description, class_id, subject_id, teacher_user_id, is_public) VALUES (?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.title || "Course", body?.description || null, body?.classId || null, body?.subjectId || null, body?.teacherUserId || user.id, body?.isPublic ? 1 : 0]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "course.created", targetType: "course", targetId: id });
   return c.json({ id }, 201);
+});
+app.patch("/courses/:id", async (c) => {
+  const t = c.get("tenant")!;
+  const r = manage(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const user = c.get("user")!;
+  const updates: string[] = [];
+  const params: any[] = [];
+  if (typeof body?.title === "string") { updates.push("title=?"); params.push(body.title); }
+  if (typeof body?.description === "string") { updates.push("description=?"); params.push(body.description); }
+  if (body?.isPublic !== undefined) { updates.push("is_public=?"); params.push(body.isPublic ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing to update" }, 400);
+  params.push(t.tenantId, c.req.param("id"));
+  await run(c.env.DB, `UPDATE courses SET ${updates.join(", ")} WHERE tenant_id=? AND id=?`, params);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "course.updated", targetType: "course", targetId: c.req.param("id") });
+  return c.json({ ok: true });
 });
 
 app.get("/resources", async (c) => {
@@ -39,8 +55,8 @@ app.post("/resources", async (c) => {
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   const id = newId("res");
-  await run(c.env.DB, "INSERT INTO course_resources (id, tenant_id, course_id, title, resource_type, url, file_key) VALUES (?,?,?,?,?,?,?)",
-    [id, t.tenantId, body?.courseId, body?.title || "Resource", body?.resourceType || "link", body?.url || null, body?.fileKey || null]);
+  await run(c.env.DB, "INSERT INTO course_resources (id, tenant_id, course_id, title, resource_type, url, file_key, is_public) VALUES (?,?,?,?,?,?,?,?)",
+    [id, t.tenantId, body?.courseId, body?.title || "Resource", body?.resourceType || "link", body?.url || null, body?.fileKey || null, body?.isPublic ? 1 : 0]);
   return c.json({ id }, 201);
 });
 

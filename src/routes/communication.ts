@@ -55,4 +55,20 @@ app.put("/messages/:id/read", async (c) => {
   return c.json({ ok: true });
 });
 
+// Public inquiries submitted from the school's public profile page.
+app.get("/inquiries", async (c) => {
+  const t = c.get("tenant")!;
+  const rows = await all(c.env.DB, "SELECT * FROM public_inquiries WHERE tenant_id=? ORDER BY created_at DESC LIMIT 200", [t.tenantId]);
+  return c.json({ inquiries: rows });
+});
+app.put("/inquiries/:id/status", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const allowed = ["new", "read", "replied", "closed"];
+  if (!allowed.includes(body?.status)) return c.json({ error: "invalid status" }, 400);
+  await run(c.env.DB, "UPDATE public_inquiries SET status=?, updated_at=? WHERE tenant_id=? AND id=?", [body.status, new Date().toISOString(), t.tenantId, c.req.param("id")]);
+  return c.json({ ok: true });
+});
+
 export default app;

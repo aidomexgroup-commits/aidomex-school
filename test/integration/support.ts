@@ -22,6 +22,15 @@ export async function registerSchool(label = "school"): Promise<TestSession> {
       adminName: "Admin",
       email,
       password: "Pass12345!",
+      legalAcceptance: {
+        accepted: true,
+        documents: [
+          { id: "terms", version: "1.0" },
+          { id: "privacy", version: "1.0" },
+          { id: "service_agreement", version: "1.0" },
+          { id: "dpa", version: "1.0" },
+        ],
+      },
     }),
   });
   if (res.status !== 202) throw new Error(`registration failed: ${res.status} ${await res.text()}`);

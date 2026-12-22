@@ -29,6 +29,12 @@ import { z } from "zod";
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 import { normalizeSlug, isReserved, uniqueSuffix } from "../lib/slug";
+import {
+  INSTITUTION_REQUIRED_DOCS,
+  USER_REQUIRED_DOCS,
+  validateLegalAcceptance,
+  recordLegalAcceptance,
+} from "../lib/legal";
 
 // Passwords are always PBKDF2 strings. This sentinel can never verify, so a
 // passwordless account cannot be signed into through the password route.
@@ -96,6 +102,10 @@ app.post("/register-school", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
   const { schoolName, adminName, password } = parsed.data;
   const email = normalizeEmail(parsed.data.email);
+  const legal = validateLegalAcceptance(body, INSTITUTION_REQUIRED_DOCS);
+  if (!legal.ok) {
+    return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
+  }
 
   const existing = await first(c.env.DB, "SELECT id FROM platform_users WHERE lower(email) = ?", [email]);
   if (!existing) {
@@ -122,6 +132,14 @@ app.post("/register-school", async (c) => {
       console.error("school email provisioning failed", { code: error?.code || "unknown" });
     }
 
+    await recordLegalAcceptance(c.env.DB, {
+      userId,
+      tenantId,
+      documents: legal.accepted,
+      method: "institution_registration",
+      consentReference: tenantId,
+      metadata: { legacy: true },
+    });
     await audit(c.env, {
       tenantId,
       actorUserId: userId,
@@ -780,10 +798,15 @@ app.post("/logout", async (c) => {
 app.post("/invitation/accept", async (c) => {
   const user = c.get("user");
   if (!user) return c.json({ error: "unauthorized" }, 401);
+  const inviteBody = await c.req.json().catch(() => null);
   const parsed = z
     .object({ token: z.string().min(16), fullName: z.string().min(2).max(120).optional() })
-    .safeParse(await c.req.json().catch(() => null));
+    .safeParse(inviteBody);
   if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+  const legal = validateLegalAcceptance(inviteBody, USER_REQUIRED_DOCS);
+  if (!legal.ok) {
+    return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
+  }
 
   const tokenHash = await hashToken(parsed.data.token);
   const invite = await first<any>(c.env.DB, "SELECT * FROM staff_invitations WHERE token_hash = ?", [tokenHash]);
@@ -835,6 +858,15 @@ app.post("/invitation/accept", async (c) => {
     new Date().toISOString(),
     invite.id,
   ]);
+  await recordLegalAcceptance(c.env.DB, {
+    userId: user.id,
+    tenantId: invite.tenant_id,
+    documents: legal.accepted,
+    method: "staff_onboarding",
+    consentReference: invite.id,
+    sessionId: c.get("sessionId") || null,
+    metadata: { invitation: invite.id },
+  });
   await audit(c.env, {
     tenantId: invite.tenant_id,
     actorUserId: user.id,
@@ -877,6 +909,7 @@ app.post("/school/register", async (c) => {
   const user = c.get("user");
   if (!user) return c.json({ error: "unauthorized" }, 401);
 
+  const registerBody = await c.req.json().catch(() => null);
   const parsed = z
     .object({
       schoolName: z.string().min(2).max(120),
@@ -885,9 +918,13 @@ app.post("/school/register", async (c) => {
       // a school; every other role joins an existing school by invitation.
       roleCode: z.string().min(2).max(64).optional(),
     })
-    .safeParse(await c.req.json().catch(() => null));
+    .safeParse(registerBody);
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
   const { schoolName, roleCode = "proprietor" } = parsed.data;
+  const legal = validateLegalAcceptance(registerBody, INSTITUTION_REQUIRED_DOCS);
+  if (!legal.ok) {
+    return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
+  }
 
   const roleRow = await first<any>(
     c.env.DB,
@@ -955,6 +992,16 @@ app.post("/school/register", async (c) => {
     console.error("school email provisioning failed", { code: error?.code || "unknown" });
   }
 
+  await recordLegalAcceptance(c.env.DB, {
+    userId: user.id,
+    tenantId,
+    documents: legal.accepted,
+    method: "institution_registration",
+    consentReference: tenantId,
+    sessionId: c.get("sessionId") || null,
+    metadata: { role: roleCode },
+  });
+
   await audit(c.env, {
     tenantId,
     actorUserId: user.id,
@@ -998,8 +1045,13 @@ const acceptInvitationSchema = z.object({
 
 // Public: invitation acceptance. The raw token is only ever known to the invitee.
 app.post("/accept-invitation", async (c) => {
-  const parsed = acceptInvitationSchema.safeParse(await c.req.json().catch(() => null));
+  const legacyInviteBody = await c.req.json().catch(() => null);
+  const parsed = acceptInvitationSchema.safeParse(legacyInviteBody);
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
+  const legal = validateLegalAcceptance(legacyInviteBody, USER_REQUIRED_DOCS);
+  if (!legal.ok) {
+    return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
+  }
   const { token, password, fullName } = parsed.data;
   const tokenHash = await hashToken(token);
   const invite = await first<any>(c.env.DB, "SELECT * FROM staff_invitations WHERE token_hash = ?", [tokenHash]);
@@ -1034,6 +1086,14 @@ app.post("/accept-invitation", async (c) => {
     await run(c.env.DB, "UPDATE staff SET user_id=?, status='active', onboarding_status='active' WHERE tenant_id=? AND id=?", [user.id, invite.tenant_id, invite.staff_id]);
   }
   await run(c.env.DB, "UPDATE staff_invitations SET status='accepted', accepted_at=? WHERE id=?", [new Date().toISOString(), invite.id]);
+  await recordLegalAcceptance(c.env.DB, {
+    userId: user.id,
+    tenantId: invite.tenant_id,
+    documents: legal.accepted,
+    method: "staff_onboarding",
+    consentReference: invite.id,
+    metadata: { legacy: true },
+  });
   await run(c.env.DB, "INSERT INTO audit_logs (id, tenant_id, actor_user_id, action, target_type, target_id) VALUES (?,?,?,?,?,?)",
     [newId("aud"), invite.tenant_id, user.id, "staff.invitation_accepted", "staff_invitation", invite.id]);
 

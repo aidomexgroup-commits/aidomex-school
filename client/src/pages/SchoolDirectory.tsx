@@ -48,7 +48,7 @@ export default function SchoolDirectory() {
 
       if (district) params.set("district", district);
       if (admissionsOpenOnly) params.set("admissionsOpen", "1");
-      const res = await api(`/api/public/schools?${params.toString()}`);
+      const res = await api(`/public/schools?${params.toString()}`);
       setSchools(res?.schools || []);
     } catch (e) {
       console.error(e);

@@ -57,6 +57,7 @@ export default function Communications() {
   const [busy, setBusy] = useState(false);
   const [memberEmail, setMemberEmail] = useState("");
   const [memberDept, setMemberDept] = useState("");
+  const [inquiries, setInquiries] = useState<any[]>([]);
 
   const loadOverview = useCallback(async () => {
     const data = await api("/school-email/overview");
@@ -77,9 +78,21 @@ export default function Communications() {
     setMessages(data.messages || []);
   }, [departmentId, direction, query]);
 
+  const loadInquiries = useCallback(async () => {
+    const data = await api("/comm/inquiries").catch(() => ({ inquiries: [] }));
+    setInquiries(data.inquiries || []);
+  }, []);
+
+  const setInquiryStatus = async (id: string, status: string) => {
+    try {
+      await api(`/comm/inquiries/${id}/status`, { method: "PUT", body: JSON.stringify({ status }) });
+      await loadInquiries();
+    } catch (e: any) { setErr(e.message); }
+  };
+
   useEffect(() => {
-    Promise.all([loadOverview(), loadMessages()]).catch((e: any) => setErr(e.message));
-  }, [loadOverview, loadMessages]);
+    Promise.all([loadOverview(), loadMessages(), loadInquiries()]).catch((e: any) => setErr(e.message));
+  }, [loadOverview, loadMessages, loadInquiries]);
 
   const openMessage = async (id: string) => {
     setErr("");
@@ -351,6 +364,35 @@ export default function Communications() {
           </p>
         </Card>
       )}
+
+      <Card className="p-4">
+        <h2 className="text-sm font-semibold text-brand mb-2">Public inquiries</h2>
+        {inquiries.length === 0 ? (
+          <p className="text-sm text-text-muted">No public inquiries yet.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {inquiries.map((q: any) => (
+              <li key={q.id} className="py-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-text">{q.subject || "General inquiry"}</span>
+                  <span className="text-xs text-text-muted">{q.status} · {fmt(q.created_at)}</span>
+                </div>
+                <p className="text-xs text-text-muted mt-1">
+                  {q.name}{q.email ? ` · ${q.email}` : ""}{q.phone ? ` · ${q.phone}` : ""}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap text-text">{q.message}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {["read", "replied", "closed"].map((s) => (
+                    <button key={s} type="button" onClick={() => setInquiryStatus(q.id, s)} className="text-xs text-brand hover:underline">
+                      Mark {s}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       {overview?.permissions.canSend && (
         <Card className="p-4">
