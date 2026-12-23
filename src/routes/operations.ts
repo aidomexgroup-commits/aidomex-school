@@ -4,6 +4,7 @@ import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { classScope, studentScopeSql } from "../lib/access";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 app.use("*", async (c, next) => { const r = requireAuth(c); if (r) return r; const t = requireTenant(c); if (t) return t; await next(); });
@@ -99,13 +100,15 @@ app.post("/library/loans/:id/return", async (c) => {
 // ---------- Discipline ----------
 app.get("/discipline", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT d.*, s.first_name, s.last_name FROM discipline_incidents d JOIN students s ON s.id=d.student_id WHERE d.tenant_id=? ORDER BY d.occurred_at DESC", [t.tenantId]);
+  const limit = studentScopeSql(classScope(c.get("access"), "discipline.read"), t.tenantId, "d.student_id");
+  const rows = await all(c.env.DB, `SELECT d.*, s.first_name, s.last_name FROM discipline_incidents d JOIN students s ON s.id=d.student_id WHERE d.tenant_id=?${limit.sql} ORDER BY d.occurred_at DESC`, [t.tenantId, ...limit.params]);
   return c.json({ incidents: rows });
 });
 app.post("/discipline", async (c) => {
   const t = c.get("tenant")!;
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
+  if (!body?.studentId) return c.json({ error: "studentId required" }, 400);
   const id = newId("disc");
   const user = c.get("user")!;
   await run(c.env.DB, "INSERT INTO discipline_incidents (id, tenant_id, student_id, reported_by, incident_type, description, severity, status) VALUES (?,?,?,?,?,?,?,?)",
@@ -117,20 +120,25 @@ app.put("/discipline/:id/status", async (c) => {
   const t = c.get("tenant")!;
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
-  await run(c.env.DB, "UPDATE discipline_incidents SET status=? WHERE tenant_id=? AND id=?", [body?.status || "resolved", t.tenantId, c.req.param("id")]);
+  const limit = studentScopeSql(classScope(c.get("access"), "discipline.write"), t.tenantId, "student_id");
+  const res = await run(c.env.DB, `UPDATE discipline_incidents SET status=? WHERE tenant_id=? AND id=?${limit.sql}`, [body?.status || "resolved", t.tenantId, c.req.param("id"), ...limit.params]);
+  if (!res.meta?.changes) return c.json({ error: "not found" }, 404);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "discipline.status_changed", targetType: "discipline_incident", targetId: c.req.param("id"), metadata: { status: body?.status || "resolved" } });
   return c.json({ ok: true });
 });
 
 // ---------- Welfare ----------
 app.get("/welfare", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT w.*, s.first_name, s.last_name FROM welfare_referrals w JOIN students s ON s.id=w.student_id WHERE w.tenant_id=? ORDER BY w.created_at DESC", [t.tenantId]);
+  const limit = studentScopeSql(classScope(c.get("access"), "welfare.read"), t.tenantId, "w.student_id");
+  const rows = await all(c.env.DB, `SELECT w.*, s.first_name, s.last_name FROM welfare_referrals w JOIN students s ON s.id=w.student_id WHERE w.tenant_id=?${limit.sql} ORDER BY w.created_at DESC`, [t.tenantId, ...limit.params]);
   return c.json({ referrals: rows });
 });
 app.post("/welfare", async (c) => {
   const t = c.get("tenant")!;
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
+  if (!body?.studentId) return c.json({ error: "studentId required" }, 400);
   const id = newId("welf");
   const user = c.get("user")!;
   await run(c.env.DB, "INSERT INTO welfare_referrals (id, tenant_id, student_id, referred_by, category, summary, status) VALUES (?,?,?,?,?,?,?)",
@@ -142,13 +150,15 @@ app.post("/welfare", async (c) => {
 // ---------- Prefects ----------
 app.get("/prefects", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT p.*, s.first_name, s.last_name FROM prefect_appointments p JOIN students s ON s.id=p.student_id WHERE p.tenant_id=? ORDER BY p.appointed_at DESC", [t.tenantId]);
+  const limit = studentScopeSql(classScope(c.get("access"), "studentlife.read"), t.tenantId, "p.student_id");
+  const rows = await all(c.env.DB, `SELECT p.*, s.first_name, s.last_name FROM prefect_appointments p JOIN students s ON s.id=p.student_id WHERE p.tenant_id=?${limit.sql} ORDER BY p.appointed_at DESC`, [t.tenantId, ...limit.params]);
   return c.json({ prefects: rows });
 });
 app.post("/prefects", async (c) => {
   const t = c.get("tenant")!;
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
+  if (!body?.studentId) return c.json({ error: "studentId required" }, 400);
   const id = newId("pref");
   await run(c.env.DB, "INSERT INTO prefect_appointments (id, tenant_id, student_id, position, term_id, academic_year_id, status) VALUES (?,?,?,?,?,?,?)",
     [id, t.tenantId, body?.studentId, body?.position || "Prefect", body?.termId || null, body?.academicYearId || null, "active"]);

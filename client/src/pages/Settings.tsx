@@ -44,7 +44,7 @@ export default function Settings() {
       setTenant(d.tenant);
       if (d.tenant) {
         setPub({
-          isPublicListing: !!d.tenant.is_public_listing,
+          isPublicListing: ["published", "in_review"].includes(d.tenant.public_page_status),
           admissionsOpen: !!d.tenant.admissions_open,
           publicDescription: d.tenant.public_description || "",
           publicContactEmail: d.tenant.public_contact_email || "",
@@ -82,8 +82,8 @@ export default function Settings() {
   const savePublic = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api("/school/public-listing", { method: "PUT", body: JSON.stringify(pub) });
-      setMsg("Public listing saved.");
+      const saved = await api("/school/public-listing", { method: "PUT", body: JSON.stringify(pub) });
+      setMsg(saved.status === "in_review" ? "Saved. Your page stays hidden until BigSchools approves it." : "Public listing saved.");
       load();
     } catch (e:any) { setMsg(e.message); }
   };
@@ -140,7 +140,7 @@ export default function Settings() {
         <form onSubmit={savePublic} className="grid md:grid-cols-2 gap-3">
           <label className="flex items-center gap-2 text-sm md:col-span-2">
             <input type="checkbox" checked={pub.isPublicListing} onChange={e=>setPub({...pub, isPublicListing: e.target.checked})} />
-            List this school in the public school directory
+            List this school in the public school directory{tenant?.public_page_status === "in_review" ? " (waiting for approval)" : ""}
           </label>
           <label className="flex items-center gap-2 text-sm md:col-span-2">
             <input type="checkbox" checked={pub.admissionsOpen} onChange={e=>setPub({...pub, admissionsOpen: e.target.checked})} />

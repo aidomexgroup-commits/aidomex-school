@@ -9,8 +9,6 @@ import {
   departmentNotifyEmails,
   replySubject,
   sendFromAddress,
-  signAttachmentUrl,
-  verifyAttachmentSignature,
 } from "../lib/school-mail";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -35,9 +33,6 @@ async function access(c: any): Promise<Access | null> {
   const tenant = c.get("tenant");
   const membership = c.get("membership");
   if (!user || !tenant) return null;
-  if (user.isPlatformAdmin) {
-    return { tenantId: tenant.tenantId, userId: user.id, manage: true, canSend: true, departmentIds: new Set() };
-  }
   if (!membership) return null;
   const m = await mailboxAccess(c.env.DB, user.id, tenant.tenantId, membership.role);
   return { tenantId: tenant.tenantId, userId: user.id, ...m };
@@ -298,9 +293,6 @@ app.get("/messages/:id", async (c) => {
     "SELECT id, filename, content_type AS contentType, size_bytes AS sizeBytes FROM school_email_attachments WHERE school_id = ? AND message_id = ?",
     [a.tenantId, message.id],
   );
-  const signed = await Promise.all(
-    attachments.map(async (att) => ({ ...att, url: await signAttachmentUrl(c.env, att.id) })),
-  );
   const events = await all<any>(
     c.env.DB,
     "SELECT event, reason, created_at AS createdAt FROM school_email_delivery_events WHERE school_id = ? AND message_id = ? ORDER BY created_at",
@@ -326,7 +318,7 @@ app.get("/messages/:id", async (c) => {
       receivedAt: message.received_at,
     },
     thread: thread.map((t) => ({ ...t, to: JSON.parse(t.toJson || "[]") })),
-    attachments: signed,
+    attachments: attachments.map((att) => ({ ...att, url: `/school-email/attachments/${att.id}` })),
     events,
   });
 });
@@ -481,18 +473,19 @@ app.post("/messages/:id/forward", async (c) => {
   }
 });
 
+// Needs a signed-in member who may read the message. A copied link opens nothing.
 app.get("/attachments/:id", async (c) => {
-  const exp = c.req.query("exp") || "";
-  const sig = c.req.query("sig") || "";
-  const id = c.req.param("id");
-  if (!(await verifyAttachmentSignature(c.env, id, exp, sig))) return c.json({ error: "invalid or expired link" }, 403);
-
+  const a = await access(c);
+  if (!a) return c.json({ error: "forbidden" }, 403);
   const row = await first<any>(
     c.env.DB,
-    "SELECT filename, content_type, r2_key FROM school_email_attachments WHERE id = ?",
-    [id],
+    `SELECT x.filename, x.content_type, x.r2_key, m.department_id
+       FROM school_email_attachments x JOIN school_email_messages m ON m.id = x.message_id AND m.school_id = x.school_id
+      WHERE x.id = ? AND x.school_id = ?`,
+    [c.req.param("id"), a.tenantId],
   );
-  if (!row) return c.json({ error: "not found" }, 404);
+  const visible = visibleDepartments(a);
+  if (!row || (visible && !visible.includes(row.department_id))) return c.json({ error: "not found" }, 404);
   const object = await c.env.FILES.get(row.r2_key);
   if (!object) return c.json({ error: "not found" }, 404);
 
@@ -501,7 +494,7 @@ app.get("/attachments/:id", async (c) => {
       "Content-Type": row.content_type || "application/octet-stream",
       "Content-Disposition": `attachment; filename="${row.filename.replace(/["\\]/g, "_")}"`,
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, max-age=60",
+      "Cache-Control": "private, no-store",
     },
   });
 });

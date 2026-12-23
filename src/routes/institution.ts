@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
+import { flagSignup, requestListing, withdrawListing } from "../lib/registration";
 import { audit } from "../lib/audit";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { can } from "../lib/access";
 import { isReserved } from "../lib/slug";
 import { contrastRatio, normalizeHexColour, safePublicUrl, sanitizeRichText } from "../lib/rich-text";
 
@@ -250,6 +252,7 @@ function buildProfile(row: any, media: any[]) {
       hiddenSections,
       sectionLabels: SECTION_LABELS,
       publishedAt: page.publishedAt || null,
+      reviewReason: row.listing_review === "declined" ? row.listing_review_reason || null : null,
       customDomain: row.custom_domain || null,
     },
     media: media.map(adminAsset),
@@ -309,6 +312,13 @@ app.get("/profile", async (c) => {
     ownershipTypes: ALLOWED_OWNERSHIP,
   });
 });
+
+/** A page approved under one name must not quietly become another school. */
+async function flagWhenApproved(c: any, reason: "name_changed" | "address_changed", detail: string) {
+  const t = c.get("tenant")!;
+  const row = await first<any>(c.env.DB, "SELECT listing_review FROM tenants WHERE id = ?", [t.tenantId]);
+  if (row?.listing_review === "approved") await flagSignup(c.env.DB, c.get("user")!.id, t.tenantId, reason, detail);
+}
 
 app.put("/profile", async (c) => {
   const t = c.get("tenant")!;
@@ -490,6 +500,7 @@ app.put("/profile", async (c) => {
     targetId: t.tenantId,
     metadata: { fields: Object.keys(body).filter((k) => k !== "expectedUpdatedAt") },
   });
+  if (name !== existing.name) await flagWhenApproved(c, "name_changed", `${existing.name} → ${name}`);
 
   const profile = await loadProfile(c, t.tenantId);
   return c.json({ ok: true, profile });
@@ -507,6 +518,7 @@ app.post("/slug", async (c) => {
   const taken = await first(c.env.DB, "SELECT id FROM tenants WHERE slug = ? AND id <> ?", [slug, t.tenantId]);
   if (taken) return c.json({ error: "That page address is already in use." }, 409);
   await run(c.env.DB, "UPDATE tenants SET slug = ?, updated_at = ? WHERE id = ?", [slug, new Date().toISOString(), t.tenantId]);
+  if (slug !== t.slug) await flagWhenApproved(c, "address_changed", `${t.slug} → ${slug}`);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.slug_changed", targetType: "tenant", targetId: t.tenantId, metadata: { from: t.slug, to: slug } });
   return c.json({ ok: true, slug });
 });
@@ -521,21 +533,16 @@ app.post("/publish", async (c) => {
   if (!row.name || !row.institution_type || !row.public_country) {
     return c.json({ error: "Complete the institution name, type and country before publishing.", code: "incomplete" }, 422);
   }
-  const now = new Date().toISOString();
-  const page = { ...jsonParse<any>(row.public_page_json, {}), publishedAt: now };
-  await run(c.env.DB, "UPDATE tenants SET public_page_status='published', is_public_listing=1, public_page_json=?, profile_updated_at=?, updated_at=? WHERE id=?",
-    [JSON.stringify(page), now, now, t.tenantId]);
-  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.public_page_published", targetType: "tenant", targetId: t.tenantId });
-  return c.json({ ok: true, status: "published", page });
+  const status = await requestListing(c.env.DB, t.tenantId);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: status === "published" ? "tenant.public_page_published" : "tenant.public_page_review_requested", targetType: "tenant", targetId: t.tenantId });
+  return c.json({ ok: true, status });
 });
 
 app.post("/unpublish", async (c) => {
   const t = c.get("tenant")!;
   const user = c.get("user")!;
   const r = requireRole("owner", "admin")(c); if (r) return r;
-  const now = new Date().toISOString();
-  await run(c.env.DB, "UPDATE tenants SET public_page_status='unpublished', is_public_listing=0, profile_updated_at=?, updated_at=? WHERE id=?",
-    [now, now, t.tenantId]);
+  await withdrawListing(c.env.DB, t.tenantId);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.public_page_unpublished", targetType: "tenant", targetId: t.tenantId });
   return c.json({ ok: true, status: "unpublished" });
 });
@@ -691,7 +698,8 @@ app.post("/media", async (c) => {
 app.get("/media/:id", async (c) => {
   const t = c.get("tenant")!;
   const asset = await first<any>(c.env.DB, "SELECT * FROM tenant_media_assets WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
-  if (!asset) return c.json({ error: "not found" }, 404);
+  // Every member sees the logo; drafts and other uploads need the profile permission.
+  if (!asset || (asset.kind !== "logo" && !can(c.get("access"), "tenant.read"))) return c.json({ error: "not found" }, 404);
   const obj = await c.env.FILES.get(asset.r2_key);
   if (!obj) return c.json({ error: "not found" }, 404);
   return streamAsset(asset, obj, false);

@@ -51,6 +51,7 @@ app.put("/refunds/:id/status", async (c) => {
   const body = await c.req.json().catch(() => null);
   const user = c.get("user")!;
   await run(c.env.DB, "UPDATE refunds SET status=?, approved_by=? WHERE tenant_id=? AND id=?", [body?.status || "approved", user.id, t.tenantId, c.req.param("id")]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "refund.decided", targetType: "refund", targetId: c.req.param("id"), metadata: { status: body?.status || "approved" } });
   return c.json({ ok: true });
 });
 
@@ -92,6 +93,7 @@ app.put("/expenditures/:id/status", async (c) => {
   const r = requireRole("owner","admin")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   await run(c.env.DB, "UPDATE expenditures SET status=? WHERE tenant_id=? AND id=?", [body?.status || "approved", t.tenantId, c.req.param("id")]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "expenditure.decided", targetType: "expenditure", targetId: c.req.param("id"), metadata: { status: body?.status || "approved" } });
   return c.json({ ok: true });
 });
 
@@ -138,6 +140,7 @@ app.put("/leave/:id/status", async (c) => {
   const body = await c.req.json().catch(() => null);
   const user = c.get("user")!;
   await run(c.env.DB, "UPDATE staff_leave_requests SET status=?, approved_by=? WHERE tenant_id=? AND id=?", [body?.status || "approved", user.id, t.tenantId, c.req.param("id")]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "leave.decided", targetType: "staff_leave_request", targetId: c.req.param("id"), metadata: { status: body?.status || "approved" } });
   return c.json({ ok: true });
 });
 

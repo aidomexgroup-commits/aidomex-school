@@ -11,8 +11,8 @@ export async function resolveTenant(c: Context<{ Bindings: Env; Variables: AppVa
     slug = parts[0];
   }
   // Explicit tenant selection is always honoured. It is safe in production because
-  // authMiddleware still verifies an active membership for the authenticated user
-  // before any tenant-scoped data is returned; an outsider cannot read another tenant.
+  // accessControl refuses every school route unless the signed-in user holds an
+  // active membership here; an outsider cannot read another tenant.
   const headerSlug = c.req.header("x-tenant-slug");
   if (headerSlug) slug = headerSlug;
   const querySlug = c.env.ENVIRONMENT === "production" ? undefined : c.req.query("tenant");
@@ -25,9 +25,9 @@ export async function resolveTenant(c: Context<{ Bindings: Env; Variables: AppVa
   }
   if (!slug) return null;
 
-  const row = await first<any>(c.env.DB, "SELECT id, slug, name, branding_json, custom_domain FROM tenants WHERE slug = ?", [slug]);
+  const row = await first<any>(c.env.DB, "SELECT id, slug, name, status FROM tenants WHERE slug = ?", [slug]);
   if (!row) return null;
-  return { tenantId: row.id, slug: row.slug, name: row.name };
+  return { tenantId: row.id, slug: row.slug, name: row.name, status: row.status };
 }
 
 export async function tenantMiddleware(c: Context<{ Bindings: Env; Variables: AppVariables }>, next: any) {

@@ -477,6 +477,12 @@ export default function InstitutionSite({
       `}</style>
 
       <header className="sticky top-0 z-30 border-b border-black/5 shadow-sm" style={{ background: headerBg, color: headerText }}>
+        {!preview && school.slug ? (
+          <nav aria-label="Your account" className="mx-auto flex max-w-6xl items-center justify-end gap-2 px-5 pt-3 text-sm font-semibold md:px-8">
+            <Link to={`/schools/${school.slug}/request-access`} className="flex-1 rounded-full border border-current px-4 py-2 text-center sm:flex-none">Request parent access</Link>
+            <Link to={`/schools/${school.slug}/login`} className="flex-none rounded-full px-5 py-2 text-center" style={headerIsDark ? { background: "#FFFFFF", color: "#17243B" } : { background: primary, color: "#FFFFFF" }}>Sign in</Link>
+          </nav>
+        ) : null}
         <div className={`mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-5 py-3 md:px-8 ${b.logoPresentation === "center" ? "justify-center text-center" : "justify-between"}`}>
           <Link to={school.slug ? `/schools/${school.slug}` : "#"} className="flex min-w-0 items-center gap-3">
             {logo ? (

@@ -1,42 +1,39 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { Link, useLocation, Outlet } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { api, apiBlob } from "../../lib/api";
 import Icon, { type IconName } from "../home/Icon";
 import LegalAcceptanceGate from "../LegalAcceptanceGate";
+import NoSchool from "../NoSchool";
+import { signInPath } from "../../lib/nextPath";
 
 type NavEntry = { to: string; label: string; icon: IconName };
 
-const sections = [
-  { label: "Workspace", items: [
-    { to: "/dashboard", label: "Overview", icon: "dashboard" },
-    { to: "/students", label: "Students", icon: "users" },
-    { to: "/academics", label: "Academics", icon: "bookOpen" },
-  ] as NavEntry[] },
-  { label: "Academics & People", items: [
-    { to: "/operations", label: "Operations", icon: "chart" },
-    { to: "/attendance", label: "Attendance", icon: "calendarCheck" },
-    { to: "/fees", label: "Fees", icon: "wallet" },
-    { to: "/payments", label: "Payments", icon: "card" },
-    { to: "/finance", label: "Finance & HR", icon: "users" },
-  ] as NavEntry[] },
-  { label: "Engagement", items: [
-    { to: "/parent", label: "Parent Portal", icon: "portal" },
-    { to: "/student", label: "Student Portal", icon: "file" },
-    { to: "/analytics", label: "Analytics", icon: "chart" },
-    { to: "/lms", label: "Learning", icon: "bookOpen" },
-    { to: "/grading", label: "Grading", icon: "assessment" },
-    { to: "/communications", label: "Communications", icon: "messageSquare" },
-  ] as NavEntry[] },
-  { label: "System", items: [
-    { to: "/settings", label: "Settings", icon: "settings" },
-    { to: "/mfa", label: "MFA", icon: "lock" },
-    { to: "/org", label: "Org & Setup", icon: "shield" },
-    { to: "/institution-setup", label: "Institution Profile", icon: "shield" },
-    { to: "/onboarding", label: "School Onboarding", icon: "graduationCap" },
-  ] as NavEntry[] },
+type MenuItem = NavEntry & { section: string };
+type View = { role: string; home: string; menu: MenuItem[] };
+export type MySchool = { slug: string; name: string; roles: string[] };
+type Workspace = {
+  menu: MenuItem[];
+  views: View[];
+  role: string | null;
+  school: { name: string; logoId: string | null; primaryColor: string | null; secondaryColor: string | null; accentColor: string | null } | null;
+  reason: "no_school" | "no_active_membership" | "school_unavailable" | null;
+};
+
+const ROLE_NAMES: Record<string, string> = {
+  owner: "Owner", admin: "Administrator", teacher: "Teacher", bursar: "Bursar", staff: "Staff", parent: "Parent", student: "Student",
+};
+
+/** Pages that are opened from another page and so have no menu entry of their own. */
+const PARENT_PAGES: [RegExp, string[]][] = [
+  [/^\/institution$/, ["/institution-setup"]],
+  [/^\/report-card\//, ["/grading", "/parent", "/student"]],
 ];
+function opens(menu: MenuItem[], path: string): boolean {
+  const from = PARENT_PAGES.find(([p]) => p.test(path))?.[1] || [path];
+  return menu.some((i) => from.includes(i.to));
+}
 
 function NavLink({ entry, active }: { entry: NavEntry; active: boolean }) {
   return (
@@ -58,56 +55,125 @@ function initialsFor(name: string): string {
 }
 
 export default function AppShell() {
-  const { user, logout, tenantSlug, tenant } = useAuth();
-  const schoolName = tenant?.name || tenantSlug || "Platform";
+  const { logout, tenantSlug, tenant, user, setTenant } = useAuth();
   const location = useLocation();
+  const nav = useNavigate();
+  const [schools, setSchools] = useState<MySchool[]>([]);
+  const [, setSwitches] = useState(0);
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [branding, setBranding] = useState<any>({ primaryColor: "#092C70", secondaryColor: "#0753C8", accentColor: "#F9B900" });
+  // Choosing a page on a phone closes the menu.
+  useEffect(() => { setMobileOpen(false); }, [location.pathname]);
+  const [loaded, setLoaded] = useState<{ slug: string | null; data: Workspace } | null>(null);
+  // Never use what was loaded for another school, not even for one drawing of the page.
+  const workspace = loaded && loaded.slug === tenantSlug ? loaded.data : null;
+  const [menuError, setMenuError] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!tenantSlug && !tenant) return;
+    api("/access/schools").then((d) => setSchools(d.schools || [])).catch(() => { /* no switcher */ });
+  }, [user?.id, tenantSlug]);
+
+  // The server decides what is in the menu. Hiding an entry here is not what
+  // protects it: every request behind it is checked again.
+  useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
-    api("/institution/profile").then(async (d) => {
-      if (!active || !d?.profile?.branding) return;
-      const b = d.profile.branding;
-      setBranding({ primaryColor: b.primaryColor || "#092C70", secondaryColor: b.secondaryColor || "#0753C8", accentColor: b.accentColor || "#F9B900" });
-      if (b.logo?.id) {
-        try {
-          const blob = await apiBlob(`/institution/media/${b.logo.id}`);
-          if (!active) return;
-          objectUrl = URL.createObjectURL(blob);
-          setLogoUrl(objectUrl);
-        } catch { /* keep initials fallback */ }
-      }
-    }).catch(() => {});
+    setLoaded(null);
+    setLogoUrl(null);
+    setMenuError(false);
+    api("/access/menu").then(async (d: Workspace) => {
+      if (!active) return;
+      setLoaded({ slug: tenantSlug, data: d });
+      if (!d.school?.logoId) return;
+      try {
+        const blob = await apiBlob(`/institution/media/${d.school.logoId}`);
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setLogoUrl(objectUrl);
+      } catch { /* keep initials fallback */ }
+    }).catch(() => { if (active) setMenuError(true); });
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [tenantSlug, tenant?.id]);
+  }, [tenantSlug, user?.id]);
 
-  const platformAdmin = !!user?.platformAdmin;
-  const allItems: NavEntry[] = [
-    ...sections.flatMap((s) => s.items),
-    ...(platformAdmin ? [{ to: "/platform", label: "Platform", icon: "users" as IconName }] : []),
-  ];
+  const branding = {
+    primaryColor: workspace?.school?.primaryColor || "#092C70",
+    secondaryColor: workspace?.school?.secondaryColor || "#0753C8",
+    accentColor: workspace?.school?.accentColor || "#F9B900",
+  };
+  // A page that belongs to only one of the person's roles opens in that role.
+  const path = location.pathname;
+  const views = workspace?.views || [];
+  const chosenRole = localStorage.getItem(`aidomex_view:${tenantSlug}`);
+  const preferred = views.find((v) => v.role === chosenRole) || views[0];
+  const view = preferred && !opens(preferred.menu, path) ? views.find((v) => opens(v.menu, path)) || preferred : preferred;
+  const allItems = view?.menu || workspace?.menu || [];
+  const requestedSchool = new URLSearchParams(location.search).get("school");
 
+  const switchTo = (slug: string, role: string) => {
+    localStorage.setItem(`aidomex_view:${slug}`, role);
+    setSwitches((n) => n + 1);
+    setMobileOpen(false);
+    if (slug !== tenantSlug) setTenant(slug);
+    nav("/home");
+  };
+  const signOut = () => {
+    // Leave first, so the next person on this computer is not sent to this page.
+    nav(signInPath(tenantSlug));
+    void logout();
+  };
+  const choices = schools.flatMap((s) => s.roles.map((role) => ({ slug: s.slug, name: s.name, role })));
+  const switcher = choices.length > 1 ? (
+    <label className="block">
+      <span className="sr-only">School and role</span>
+      <select
+        value={view ? `${tenantSlug}|${view.role}` : ""}
+        onChange={(e) => { const [slug, role] = e.target.value.split("|"); switchTo(slug, role); }}
+        className="w-full max-w-full truncate rounded-lg border border-border bg-white px-2 py-2 text-sm text-text md:max-w-xs"
+      >
+        {!view && <option value="" disabled>Choose a school</option>}
+        {choices.map((o) => <option key={`${o.slug}|${o.role}`} value={`${o.slug}|${o.role}`}>{o.name}: {ROLE_NAMES[o.role] || o.role}</option>)}
+      </select>
+    </label>
+  ) : null;
   const q = query.trim().toLowerCase();
   const visibleItems = q ? allItems.filter((i) => i.label.toLowerCase().includes(q)) : allItems;
 
+  const groups = [...new Set(visibleItems.map((i) => i.section))];
   const renderGroups = () =>
-    sections.map((s) => {
-      const items = visibleItems.filter((i) => s.items.some((x) => x.to === i.to));
-      if (items.length === 0) return null;
+    groups.map((section) => (
+      <div key={section}>
+        <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">{section}</p>
+        {visibleItems.filter((i) => i.section === section).map((i) => (
+          <NavLink key={i.to} entry={i} active={location.pathname === i.to} />
+        ))}
+      </div>
+    ));
+
+  const notice = menuError
+    ? "The menu could not be loaded. Check your connection and reload the page."
+    : null;
+
+  const page = () => {
+    if (!workspace) return menuError ? null : <p className="p-8 text-sm text-text-muted">Loading…</p>;
+    if (workspace.reason && !opens(allItems, path)) {
+      return <NoSchool slug={requestedSchool || tenantSlug} reason={workspace.reason} schools={schools} onOpen={(slug) => switchTo(slug, schools.find((s) => s.slug === slug)?.roles[0] || "")} />;
+    }
+    if (path === "/home") return <Navigate to={preferred?.home || "/mfa"} replace />;
+    if (!opens(allItems, path)) {
       return (
-        <div key={s.label}>
-          <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">{s.label}</p>
-          {items.map((i) => (
-            <NavLink key={i.to} entry={i} active={location.pathname === i.to} />
-          ))}
+        <div className="mx-auto max-w-xl rounded-lg border border-border bg-white p-6">
+          <h1 className="text-xl font-bold text-brand">You cannot open this page</h1>
+          <p className="mt-2 text-sm text-text-muted">Your role in this school does not include it. If you need it, ask a school administrator.</p>
+          <Link to="/home" className="mt-4 inline-block font-medium text-brand hover:underline">Go to my dashboard</Link>
         </div>
       );
-    });
+    }
+    // The key gives every school and role a fresh page, so nothing carries over.
+    return <LegalAcceptanceGate key={`${tenantSlug}|${view?.role}`}><Outlet /></LegalAcceptanceGate>;
+  };
+
+  const schoolName = workspace?.school?.name || (workspace ? "BIG SCHOOLS" : tenant?.name || "BIG SCHOOLS");
 
   const brandStyle = {
     "--color-brand": branding.primaryColor,
@@ -132,15 +198,9 @@ export default function AppShell() {
         </div>
         <div className="flex-1 overflow-y-auto p-3">
           {renderGroups()}
-          {platformAdmin && visibleItems.filter((i) => i.to === "/platform").map((i) => (
-            <div key={i.to}>
-              <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">Platform</p>
-              <NavLink entry={i} active={location.pathname === i.to} />
-            </div>
-          ))}
         </div>
         <div className="border-t border-white/10 p-3">
-          <button onClick={logout} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white">
+          <button onClick={signOut} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white">
             <Icon name="lock" className="h-4 w-4" />
             Sign out
           </button>
@@ -162,11 +222,12 @@ export default function AppShell() {
             {logoUrl ? <img src={logoUrl} alt={`${schoolName} logo`} className="h-9 w-9 shrink-0 rounded-lg object-contain" /> : null}
             <div>
               <h1 className="text-sm font-semibold text-brand truncate">{schoolName}</h1>
-              <p className="text-[11px] text-text-muted">School workspace</p>
+              <p className="text-[11px] text-text-muted">{view ? ROLE_NAMES[view.role] || view.role : "School workspace"}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <div className="relative hidden md:block">
+            {switcher && <div className="hidden md:block">{switcher}</div>}
+            <div className="relative hidden xl:block">
               <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
               <input
                 value={query}
@@ -196,19 +257,17 @@ export default function AppShell() {
                 Close
               </button>
               {renderGroups()}
-              {platformAdmin && visibleItems.filter((i) => i.to === "/platform").map((i) => (
-                <div key={i.to}>
-                  <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">Platform</p>
-                  <NavLink entry={i} active={location.pathname === i.to} />
-                </div>
-              ))}
+              <button onClick={signOut} className="mt-4 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white">
+                <Icon name="lock" className="h-4 w-4" />
+                Sign out
+              </button>
             </div>
           </div>
         )}
+        {switcher && <div className="border-b border-border bg-white px-4 py-2 md:hidden">{switcher}</div>}
         <main className="flex-1 p-4 md:p-6">
-          <LegalAcceptanceGate>
-            <Outlet />
-          </LegalAcceptanceGate>
+          {notice && <p role="alert" className="mb-4 rounded-lg border border-border bg-white p-4 text-sm text-text">{notice}</p>}
+          {page()}
           <footer className="platform-footer mt-8">
             BIG SCHOOLS · A product of Aidomex Group Ltd ·{" "}
             <Link to="/legal/terms" className="underline">Legal</Link>

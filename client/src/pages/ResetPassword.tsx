@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { friendlyError, signInPath } from "../lib/nextPath";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
@@ -20,6 +21,7 @@ function ensureNoReferrer() {
 export default function ResetPassword() {
   const [params] = useSearchParams();
   const token = params.get("token") || "";
+  const school = params.get("school");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [err, setErr] = useState("");
@@ -50,7 +52,7 @@ export default function ResetPassword() {
       });
       setDone(true);
     } catch (e: any) {
-      setErr(e.message || "We could not reset your password. Please request a new link.");
+      setErr(friendlyError(e));
     } finally {
       setLoading(false);
     }
@@ -69,7 +71,7 @@ export default function ResetPassword() {
               <p className="text-sm text-red-600">
                 This password reset link is invalid or has already been used.
               </p>
-              <Link to="/forgot-password" className="block text-center text-brand font-medium hover:underline">
+              <Link to={school ? `/forgot-password?school=${encodeURIComponent(school)}` : "/forgot-password"} className="block text-center text-brand font-medium hover:underline">
                 Request a new reset link
               </Link>
             </div>
@@ -78,7 +80,7 @@ export default function ResetPassword() {
               <p className="text-sm text-text">
                 Your password has been updated. You can now sign in with your new password.
               </p>
-              <Link to="/login" className="block text-center text-brand font-medium hover:underline">
+              <Link to={signInPath(school)} className="block text-center text-brand font-medium hover:underline">
                 Sign in
               </Link>
             </div>
@@ -113,7 +115,7 @@ export default function ResetPassword() {
                 {loading ? "Updating…" : "Update password"}
               </Button>
               <div className="text-center text-sm text-text-muted">
-                <Link to="/login" className="text-brand font-medium hover:underline">
+                <Link to={signInPath(school)} className="text-brand font-medium hover:underline">
                   Back to sign in
                 </Link>
               </div>

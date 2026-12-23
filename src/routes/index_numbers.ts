@@ -4,6 +4,7 @@ import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { classScope, studentScopeSql } from "../lib/access";
 import { isValidIndexNumber } from "../../shared/domain";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -17,7 +18,8 @@ app.use("*", async (c, next) => {
 // List index numbers for a student
 app.get("/student/:studentId", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT * FROM index_numbers WHERE tenant_id=? AND student_id=?", [t.tenantId, c.req.param("studentId")]);
+  const limit = studentScopeSql(classScope(c.get("access"), "students.read"), t.tenantId, "student_id");
+  const rows = await all(c.env.DB, `SELECT * FROM index_numbers WHERE tenant_id=? AND student_id=?${limit.sql}`, [t.tenantId, c.req.param("studentId"), ...limit.params]);
   return c.json({ indexNumbers: rows });
 });
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { env } from "cloudflare:test";
 import { app } from "../../src/index";
+import { hashPassword } from "../../src/lib/auth";
 
 const TEST_SECRET = "integration-test-secret";
 
@@ -90,6 +91,8 @@ async function createPasswordAccount(mailbox: Mailbox, password = "Pass12345!"):
     },
   });
   expect(res.status).toBe(202);
+  // Registration no longer takes a password: the owner chooses one after confirming the address.
+  await (env as any).DB.prepare("UPDATE platform_users SET password_hash = ? WHERE email = ?").bind(await hashPassword(password), email).run();
   return email;
 }
 

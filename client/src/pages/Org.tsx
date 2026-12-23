@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, apiAllowed } from "../lib/api";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -29,8 +29,8 @@ export default function Org() {
   const load = async () => {
     try {
       const [d, p, s, e, c] = await Promise.all([
-        api("/org/departments"), api("/org/positions"), api("/org/streams"),
-        api("/org/calendar-events"), api("/school/classes"),
+        apiAllowed("/org/departments"), apiAllowed("/org/positions"), apiAllowed("/org/streams"),
+        apiAllowed("/org/calendar-events"), apiAllowed("/school/classes"),
       ]);
       setDepartments(d.departments || []);
       setPositions(p.positions || []);

@@ -421,7 +421,7 @@ export default function InstitutionSetup() {
       }
       const res = await api(makeLive ? "/institution/publish" : "/institution/unpublish", { method: "POST", body: "{}" });
       await loadProfile();
-      setMsg(makeLive ? "Published. The public landing page is now live." : "The public page is now unpublished.");
+      setMsg(!makeLive ? "The public page is now hidden." : res.status === "published" ? "Published. The public landing page is now live." : "Sent for approval. Your page stays hidden until BigSchools approves it. Everything else in your workspace works now.");
       return res;
     } catch (e: any) { setError(e.message || "Could not change the publish state."); }
     finally { setBusy(false); }
@@ -501,7 +501,7 @@ export default function InstitutionSetup() {
           <p className="mt-1 max-w-2xl text-sm text-text-muted">Build your institution's identity and public landing page. Every section is optional except the general information needed to publish. Your progress saves as a draft.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge tone={p.status === "published" ? "success" : p.status === "unpublished" ? "warning" : "brand"}>{String(p.status || "draft").replace("_", " ")}</Badge>
+          <Badge tone={p.status === "published" ? "success" : p.status === "unpublished" ? "warning" : "brand"}>{p.status === "in_review" ? "waiting for approval" : String(p.status || "draft")}</Badge>
           <Link to={p.status === "published" ? `/schools/${profile.slug}` : "#"} target="_blank" className={`text-sm font-semibold text-brand ${p.status === "published" ? "hover:underline" : "pointer-events-none opacity-40"}`}>View public page</Link>
         </div>
       </div>
@@ -509,10 +509,13 @@ export default function InstitutionSetup() {
       {error ? <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
       {msg ? <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{msg}</div> : null}
 
+      {p.reviewReason ? <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">BigSchools did not approve the public page: {p.reviewReason} Change it and publish again to send it back.</div> : null}
+      <p className="text-sm text-text-muted">Link for parents, also while your page is hidden: <Link to={`/schools/${profile.slug}/request-access`} target="_blank" className="break-all font-medium text-brand hover:underline">{window.location.origin}/schools/{profile.slug}/request-access</Link></p>
+
       <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-semibold text-text">{progress}% profile complete</p>
-          <p className="text-xs text-text-muted">Save and resume any time. Nothing is public until you publish.</p>
+          <p className="text-xs text-text-muted">Save and resume any time. Nothing is public until you publish and BigSchools approves the page.</p>
         </div>
         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
           <div className="h-full bg-brand transition-all" style={{ width: `${progress}%` }} />
@@ -830,9 +833,9 @@ export default function InstitutionSetup() {
                   </div>
                   <div className="rounded-xl border border-border bg-white p-4">
                     <p className="text-sm font-semibold text-text">Publish status</p>
-                    <p className="mt-1 text-sm text-text-muted">{p.status === "published" ? "Your public page is live and discoverable in the directory and sitemap." : "Your page is not public. Visitors see a not-found page until you publish."}</p>
+                    <p className="mt-1 text-sm text-text-muted">{p.status === "published" ? "Your public page is live and discoverable in the directory and sitemap." : p.status === "in_review" ? "Your page is waiting for approval. Visitors cannot see it yet." : "Your page is not public. Publish it to send it to BigSchools for approval."}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {p.status === "published" ? <Button variant="secondary" disabled={busy} onClick={() => publish(false)}>Unpublish</Button> : <Button disabled={busy} onClick={() => publish(true)}>{busy ? "Publishing…" : "Publish public page"}</Button>}
+                      {p.status === "published" ? <Button variant="secondary" disabled={busy} onClick={() => publish(false)}>Unpublish</Button> : p.status === "in_review" ? <Button variant="secondary" disabled={busy} onClick={() => publish(false)}>Take back the request</Button> : <Button disabled={busy} onClick={() => publish(true)}>{busy ? "Publishing…" : "Publish public page"}</Button>}
                       {p.status === "published" ? <Link to={`/schools/${profile.slug}`} target="_blank" className="inline-flex items-center rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-brand hover:bg-brand-soft">Open public page</Link> : null}
                     </div>
                   </div>

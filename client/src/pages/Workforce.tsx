@@ -436,12 +436,11 @@ function InvitationsView({ invitations, roles, staff, refresh, setNotice, setErr
   const [email, setEmail] = useState("");
   const [roleCode, setRoleCode] = useState("teacher");
   const [staffId, setStaffId] = useState("");
-  const [token, setToken] = useState("");
   const create = async () => {
-    setError(""); setToken("");
+    setError("");
     try {
       const d = await api("/workforce/invitations", { method: "POST", body: JSON.stringify({ email, roleCode, staffId: staffId || undefined }) });
-      setToken(d.token); setEmail(""); setNotice("Invitation created. Share the one-time link with the invitee.");
+      setEmail(""); setNotice(`Invitation created. The one-time link is being emailed to ${d.sentTo}.`);
       await refresh();
     } catch (e: any) { setError(e.message); }
   };
@@ -461,11 +460,6 @@ function InvitationsView({ invitations, roles, staff, refresh, setNotice, setErr
           </select>
           <Button onClick={create} disabled={!email}>Create invitation</Button>
         </div>
-        {token && (
-          <div className="text-xs bg-muted p-3 rounded break-all">
-            One-time acceptance link: <strong>/accept-invitation?token={token}</strong>
-          </div>
-        )}
       </Card>
       <Card className="p-4">
         <h2 className="font-semibold text-text mb-3">Invitations</h2>

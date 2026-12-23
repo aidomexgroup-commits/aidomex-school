@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../lib/api";
+import { api, apiBlob } from "../lib/api";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
@@ -93,6 +93,17 @@ export default function Communications() {
   useEffect(() => {
     Promise.all([loadOverview(), loadMessages(), loadInquiries()]).catch((e: any) => setErr(e.message));
   }, [loadOverview, loadMessages, loadInquiries]);
+
+  // Attachments need the sign-in header, so they are fetched rather than linked.
+  const openAttachment = async (a: { filename: string; url: string }) => {
+    setErr("");
+    try {
+      const url = URL.createObjectURL(await apiBlob(a.url));
+      const link = document.createElement("a");
+      link.href = url; link.download = a.filename; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e: any) { setErr(e.message); }
+  };
 
   const openMessage = async (id: string) => {
     setErr("");
@@ -337,7 +348,7 @@ export default function Communications() {
               <ul className="text-sm">
                 {selected.attachments.map((a) => (
                   <li key={a.id}>
-                    <a className="text-brand hover:underline" href={a.url}>{a.filename}</a>{" "}
+                    <button type="button" className="text-brand hover:underline" onClick={() => openAttachment(a)}>{a.filename}</button>{" "}
                     <span className="text-xs text-text-muted">{Math.round(a.sizeBytes / 1024)} KB</span>
                   </li>
                 ))}

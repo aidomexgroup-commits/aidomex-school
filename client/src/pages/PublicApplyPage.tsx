@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { withHumanCheck } from "../lib/humanCheck";
 
 interface School {
   name: string;
@@ -38,7 +39,6 @@ export default function PublicApplyPage() {
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState<{ id: string } | null>(null);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
-  const [duplicateId, setDuplicateId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!slug) return;
@@ -67,21 +67,20 @@ export default function PublicApplyPage() {
     e.preventDefault();
     if (!slug) return;
     setSubmitErr(null);
-    setDuplicateId(null);
     setBusy(true);
     try {
-      const res = await api("/public/admissions", {
+      const res = await withHumanCheck((turnstileToken) => api("/public/admissions", {
         method: "POST",
         body: JSON.stringify({
           ...form,
           schoolSlug: slug,
           intakeId: form.intakeId || undefined,
+          turnstileToken,
         }),
-      });
+      }));
       setSuccess({ id: res.id });
     } catch (err: any) {
       if (err?.status === 409) {
-        setDuplicateId((err as any).existingId || null);
         setSubmitErr("An application for this child already exists.");
       } else {
         setSubmitErr(err?.message || "Could not submit the application.");
@@ -107,9 +106,13 @@ export default function PublicApplyPage() {
   return (
     <div className="min-h-screen bg-[var(--color-ivory)]">
       <header className="bg-white shadow-sm">
-        <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+        <div className="max-w-4xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2">
           <Link to="/" className="text-xl font-bold text-brand">Big Schools</Link>
-          <Link to={`/schools/${school.slug}`} className="text-sm text-gray-600 hover:text-gray-900">School profile</Link>
+          <nav aria-label="School links" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <Link to={`/schools/${school.slug}`} className="text-gray-600 hover:text-gray-900">School profile</Link>
+            <Link to={`/schools/${school.slug}/request-access`} className="text-gray-600 hover:text-gray-900">Request parent access</Link>
+            <Link to={`/schools/${school.slug}/login`} className="font-semibold text-brand hover:underline">Sign in</Link>
+          </nav>
         </div>
       </header>
 
@@ -135,9 +138,6 @@ export default function PublicApplyPage() {
           {submitErr && (
             <div className="rounded-lg bg-red-50 text-red-700 px-4 py-3 text-sm mb-4">
               {submitErr}
-              {duplicateId && (
-                <span className="block mt-1">Existing application reference: <strong>{duplicateId}</strong></span>
-              )}
             </div>
           )}
 

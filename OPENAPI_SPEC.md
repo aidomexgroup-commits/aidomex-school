@@ -3,9 +3,16 @@
 Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev) / host (prod).
 
 ## Auth
-- POST /auth/register-school
+- POST /auth/register-school (deprecated; the password is ignored, the owner signs in with an email code)
+- POST /auth/school/register (409 `similar_school` until `notDuplicate: true`), POST /auth/account/register
+- 403 `human_check_required` with `siteKey`: repeat the request with `humanToken`
+- POST /institution/publish answers `in_review` until a moderator approved the school
+- GET /command/listings, GET and POST /command/listings/:tenantId, GET /command/listings/:tenantId/media/:mediaId, GET /command/signups, POST /command/signups/:id
 - POST /auth/login
-- POST /auth/accept-invitation (public; token + password)
+- POST /auth/invitation/accept (signed in with the invited email; single use). POST /auth/accept-invitation is retired and answers 410.
+- GET /access/menu (signed in; menu, role views and branding of the active school)
+- GET /access/schools (signed in; own active schools and roles)
+- GET, POST /access/parent-requests (signed in; the reply never says whether the child exists)
 - GET /auth/me
 
 ## School
@@ -78,7 +85,9 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - POST /mfa/enroll, POST /mfa/verify, GET /mfa/status
 
 ## Platform (admin only)
-- GET /platform/tenants, /platform/plans, /platform/stats, POST /platform/tenants/:id/status
+- GET /platform/tenants, /platform/plans, /platform/stats, POST /platform/tenants/:id/status (reason required)
+- GET, POST, DELETE /command/session; GET /command/me, /command/staff, /command/activity; POST /command/staff; PUT /command/staff/:userId; POST /command/staff/:userId/reset-two-step
+- All of these need a platform role, two-step sign-in and an open command center session.
 
 ## Admissions
 - GET/POST /admissions, GET /admissions/:id, PUT /admissions/:id/status, POST /admissions/:id/enrol

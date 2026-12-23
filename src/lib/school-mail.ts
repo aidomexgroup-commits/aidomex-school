@@ -339,38 +339,4 @@ export async function departmentNotifyEmails(
   return admins.map((a) => a.email).slice(0, 10);
 }
 
-async function signPayload(env: Env, attachmentId: string, exp: number): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(env.JWT_SECRET || "school-email"),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${attachmentId}.${exp}`));
-  return [...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Signed, expiring URL for an attachment. */
-export async function signAttachmentUrl(env: Env, attachmentId: string, ttlSeconds = 300): Promise<string> {
-  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const sig = await signPayload(env, attachmentId, exp);
-  return `/api/school-email/attachments/${attachmentId}?exp=${exp}&sig=${sig}`;
-}
-
-export async function verifyAttachmentSignature(
-  env: Env,
-  attachmentId: string,
-  exp: string,
-  sig: string,
-): Promise<boolean> {
-  const expires = Number(exp);
-  if (!Number.isFinite(expires) || expires * 1000 < Date.now()) return false;
-  const expected = await signPayload(env, attachmentId, expires);
-  if (expected.length !== sig.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i);
-  return diff === 0;
-}
-
 export { EMAIL_DOMAIN };

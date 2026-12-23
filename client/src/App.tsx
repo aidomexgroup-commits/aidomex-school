@@ -1,4 +1,5 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Suspense, lazy } from "react";
+import { useLocation, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
 import Landing from "./pages/Landing";
 import SchoolDirectory from "./pages/SchoolDirectory";
@@ -11,6 +12,7 @@ import Login from "./pages/Login";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import RegisterSchool from "./pages/RegisterSchool";
+import RegisterParent from "./pages/RegisterParent";
 import OnboardingWizard from "./pages/OnboardingWizard";
 import InstitutionSetup from "./pages/InstitutionSetup";
 import Workforce from "./pages/Workforce";
@@ -21,7 +23,6 @@ import Attendance from "./pages/Attendance";
 import Fees from "./pages/Fees";
 import Payments from "./pages/Payments";
 import Settings from "./pages/Settings";
-import Platform from "./pages/Platform";
 import Org from "./pages/Org";
 import Academics from "./pages/Academics";
 import Operations from "./pages/Operations";
@@ -34,12 +35,18 @@ import Grading from "./pages/Grading";
 import ReportCard from "./pages/ReportCard";
 import MFA from "./pages/MFA";
 import Communications from "./pages/Communications";
+import RequestParentAccess from "./pages/RequestParentAccess";
+import { getTenantSlug } from "./lib/api";
+import { signInPath } from "./lib/nextPath";
 import AppShell from "./components/layout/AppShell";
+
+const CommandApp = lazy(() => import("./command/CommandApp"));
 
 function PrivateRoute({ children }: { children: React.ReactElement }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <div className="p-8 text-center text-text-muted">Loading…</div>;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to={signInPath(getTenantSlug(), location.pathname + location.search)} replace />;
   return children;
 }
 
@@ -49,6 +56,8 @@ export default function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/schools" element={<SchoolDirectory />} />
       <Route path="/schools/:slug" element={<SchoolProfile />} />
+      <Route path="/schools/:slug/login" element={<Login />} />
+      <Route path="/schools/:slug/request-access" element={<RequestParentAccess />} />
       <Route path="/schools/:slug/apply" element={<PublicApplyPage />} />
       <Route path="/schools/:slug/lms" element={<PublicLmsPage />} />
       <Route path="/legal/:docId" element={<LegalPage />} />
@@ -57,8 +66,10 @@ export default function App() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/register" element={<RegisterSchool />} />
+      <Route path="/register/parent" element={<RegisterParent />} />
       <Route path="/accept-invitation" element={<AcceptInvitation />} />
       <Route element={<PrivateRoute><AppShell /></PrivateRoute>}>
+        <Route path="/home" element={null} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/students" element={<Students />} />
         <Route path="/attendance" element={<Attendance />} />
@@ -81,8 +92,9 @@ export default function App() {
         <Route path="/report-card/:id" element={<ReportCard />} />
         <Route path="/mfa" element={<MFA />} />
         <Route path="/communications" element={<Communications />} />
-        <Route path="/platform" element={<Platform />} />
       </Route>
+      {/* Loaded only when opened. The server checks the page and every request behind it. */}
+      <Route path="/command/*" element={<Suspense fallback={<div className="p-8 text-center text-text-muted">Loading…</div>}><CommandApp /></Suspense>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

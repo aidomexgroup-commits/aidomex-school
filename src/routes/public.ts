@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
+import { clientIp, hashIdentifier, rateLimit } from "../lib/otp";
 import { z } from "zod";
 import { buildProfile, streamAsset } from "./institution";
 
@@ -41,7 +42,7 @@ function publicAsset(a: any) {
   };
 }
 
-async function loadPublicMedia(db: D1Database, tenantId: string) {
+export async function loadPublicMedia(db: D1Database, tenantId: string) {
   const rows = await all<any>(
     db,
     "SELECT * FROM tenant_media_assets WHERE tenant_id = ? ORDER BY CASE WHEN kind = 'gallery' THEN 1 ELSE 0 END, sort_order, created_at",
@@ -50,7 +51,7 @@ async function loadPublicMedia(db: D1Database, tenantId: string) {
   return rows.map(publicAsset);
 }
 
-function publicSchool(row: any, media: any[], announcements: any[] = []) {
+export function publicSchool(row: any, media: any[], announcements: any[] = []) {
   const profile = buildProfile(row, []);
   const byKind = (kind: string) => media.find((m) => m.kind === kind) || null;
   const gallery = media.filter((m) => m.kind === "gallery");
@@ -319,6 +320,13 @@ app.get("/schools/:slug/courses", async (c) => {
 app.post("/schools/:slug/inquiries", async (c) => {
   const tenant = await findPublicTenant(c, c.req.param("slug"));
   if (!tenant) return c.json({ error: "not found" }, 404);
+
+  const ip = await hashIdentifier(c.env.JWT_SECRET, "ip", clientIp(c.req.raw));
+  const limit = await rateLimit(c.env.DB, `inquiry:ip:${ip}`, 10, 60 * 60 * 1000);
+  if (!limit.allowed) {
+    c.header("Retry-After", String(limit.retryAfterSeconds));
+    return c.json({ error: "too many attempts", retryAfter: limit.retryAfterSeconds }, 429);
+  }
 
   const parsed = inquirySchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {

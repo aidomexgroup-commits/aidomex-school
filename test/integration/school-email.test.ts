@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { app } from "../../src/index";
 import worker from "../../src/index";
 import { createSession } from "../../src/lib/session";
+import { totp } from "../../src/lib/totp";
 import { registerSchool } from "./support";
 
 type SentEmail = { to: string; from: any; subject: string; text?: string; replyTo?: any; headers?: Record<string, string> };
@@ -31,11 +32,12 @@ async function call(
   method: string,
   path: string,
   body?: unknown,
-  opts: { token?: string; tenant?: string } = {},
+  opts: { token?: string; tenant?: string; cookie?: string } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.tenant) headers["X-Tenant-Slug"] = opts.tenant;
+  if (opts.cookie) headers.Cookie = opts.cookie;
   return app.request(
     `http://localhost${path}`,
     { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
@@ -101,16 +103,18 @@ function rawEmail(opts: {
   return [...lines, "Content-Type: text/plain; charset=utf-8", "", opts.body || "Hello from a parent.", ""].join("\r\n");
 }
 
-async function platformAdminSession() {
-  const id = `usr_padmin_${Date.now()}`;
-  const email = `padmin-${Date.now()}@test.com`;
-  await env.DB.prepare(
-    "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,1)",
-  )
-    .bind(id, email, "x", "Platform Admin")
-    .run();
-  const session = await createSession(env as any, { id, email, fullName: "Platform Admin", isPlatformAdmin: true }, {});
-  return { token: session.token, id, email };
+/** A platform owner with an open command center session. */
+async function platformOwnerSession() {
+  const id = `usr_powner_${Date.now()}`;
+  const email = `powner-${Date.now()}@test.com`;
+  const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  const db = (env as any).DB;
+  await db.prepare("INSERT INTO platform_users (id, email, password_hash, full_name, mfa_secret, mfa_enabled) VALUES (?,?,'!passwordless','Platform Owner',?,1)").bind(id, email, secret).run();
+  await db.prepare("INSERT INTO platform_staff (user_id, role, granted_by, granted_at) VALUES (?,'owner','test',?)").bind(id, new Date().toISOString()).run();
+  const session = await createSession(env as any, { id, email, fullName: "Platform Owner", isPlatformAdmin: false }, {});
+  const opened = await call(new Mailbox(), "POST", "/api/command/session", { code: await totp(secret, Math.floor(Date.now() / 30000)) }, { token: session.token });
+  if (opened.status !== 200) throw new Error(`command session failed: ${opened.status}`);
+  return { token: session.token, cookie: opened.headers.get("set-cookie")!.split(";")[0] };
 }
 
 async function overview(mailbox: Mailbox, session: { token: string; slug: string }) {
@@ -173,16 +177,16 @@ describe("centralized multi-tenant school email", () => {
 
   it("lets a platform administrator set a slug but refuses reserved and duplicate ones", async () => {
     const mailbox = new Mailbox();
-    const admin = await platformAdminSession();
+    const admin = await platformOwnerSession();
     const first = await registerSchool("slugone");
     const second = await registerSchool("slugtwo");
 
     const tenant = await env.DB.prepare("SELECT id FROM tenants WHERE slug = ?").bind(second.slug).first<any>();
 
-    const reserved = await call(mailbox, "POST", `/api/platform/tenants/${tenant.id}/email-slug`, { slug: "admin" }, { token: admin.token });
+    const reserved = await call(mailbox, "POST", `/api/platform/tenants/${tenant.id}/email-slug`, { slug: "admin" }, { token: admin.token, cookie: admin.cookie });
     expect(reserved.status).toBe(400);
 
-    const bad = await call(mailbox, "POST", `/api/platform/tenants/${tenant.id}/email-slug`, { slug: "a!" }, { token: admin.token });
+    const bad = await call(mailbox, "POST", `/api/platform/tenants/${tenant.id}/email-slug`, { slug: "a!" }, { token: admin.token, cookie: admin.cookie });
     expect(bad.status).toBe(400);
 
     const firstTenant = await env.DB.prepare("SELECT email_slug FROM tenants WHERE slug = ?").bind(first.slug).first<any>();
@@ -191,7 +195,7 @@ describe("centralized multi-tenant school email", () => {
       "POST",
       `/api/platform/tenants/${tenant.id}/email-slug`,
       { slug: firstTenant.email_slug },
-      { token: admin.token },
+      { token: admin.token, cookie: admin.cookie },
     );
     expect(taken.status).toBe(409);
 
@@ -200,7 +204,7 @@ describe("centralized multi-tenant school email", () => {
       "POST",
       `/api/platform/tenants/${tenant.id}/email-slug`,
       { slug: `manual-${Date.now().toString().slice(-6)}` },
-      { token: admin.token },
+      { token: admin.token, cookie: admin.cookie },
     );
     expect(ok.status).toBe(200);
   });

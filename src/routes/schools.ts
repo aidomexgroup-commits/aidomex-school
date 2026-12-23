@@ -4,6 +4,7 @@ import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 import { audit } from "../lib/audit";
+import { requestListing, withdrawListing } from "../lib/registration";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -16,7 +17,7 @@ app.use("*", async (c, next) => {
 // Tenant info
 app.get("/", async (c) => {
   const t = c.get("tenant")!;
-  const row = await first(c.env.DB, "SELECT id, slug, name, branding_json, custom_domain, status, is_public_listing, admissions_open, public_description, public_contact_email, public_contact_phone, public_address, public_country, public_region, public_district, institution_type FROM tenants WHERE id=?", [t.tenantId]);
+  const row = await first(c.env.DB, "SELECT id, slug, name, branding_json, custom_domain, status, is_public_listing, public_page_status, admissions_open, public_description, public_contact_email, public_contact_phone, public_address, public_country, public_region, public_district, institution_type FROM tenants WHERE id=?", [t.tenantId]);
   return c.json({ tenant: row });
 });
 
@@ -25,16 +26,17 @@ app.put("/public-listing", async (c) => {
   const t = c.get("tenant")!;
   const r = requireRole("owner","admin")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
-  const existing = await first<any>(c.env.DB, "SELECT public_page_json FROM tenants WHERE id=?", [t.tenantId]);
   const now = new Date().toISOString();
   const publish = !!body?.isPublicListing;
-  const page = existing?.public_page_json ? JSON.parse(existing.public_page_json) : {};
-  if (publish && !page.publishedAt) page.publishedAt = now;
-  await run(c.env.DB, "UPDATE tenants SET is_public_listing=?, admissions_open=?, public_description=?, public_contact_email=?, official_email=COALESCE(?, official_email), public_contact_phone=?, official_phone=COALESCE(?, official_phone), public_address=?, physical_address=COALESCE(?, physical_address), public_country=?, public_region=?, public_district=?, institution_type=?, public_page_status=?, public_page_json=?, updated_at=? WHERE id=?",
-    [publish ? 1 : 0, body?.admissionsOpen ? 1 : 0, body?.publicDescription || null, body?.publicContactEmail || null, body?.publicContactEmail || null, body?.publicContactPhone || null, body?.publicContactPhone || null, body?.publicAddress || null, body?.publicAddress || null, body?.publicCountry || null, body?.publicRegion || null, body?.publicDistrict || null, body?.institutionType || null, publish ? "published" : "unpublished", JSON.stringify(page), now, t.tenantId]);
+  await run(c.env.DB, "UPDATE tenants SET admissions_open=?, public_description=?, public_contact_email=?, official_email=COALESCE(?, official_email), public_contact_phone=?, official_phone=COALESCE(?, official_phone), public_address=?, physical_address=COALESCE(?, physical_address), public_country=?, public_region=?, public_district=?, institution_type=?, updated_at=? WHERE id=?",
+    [body?.admissionsOpen ? 1 : 0, body?.publicDescription || null, body?.publicContactEmail || null, body?.publicContactEmail || null, body?.publicContactPhone || null, body?.publicContactPhone || null, body?.publicAddress || null, body?.publicAddress || null, body?.publicCountry || null, body?.publicRegion || null, body?.publicDistrict || null, body?.institutionType || null, now, t.tenantId]);
+  const before = await first<any>(c.env.DB, "SELECT public_page_status FROM tenants WHERE id=?", [t.tenantId]);
+  let status: string = before?.public_page_status || "draft";
+  if (publish) status = await requestListing(c.env.DB, t.tenantId);
+  else if (status !== "draft") { await withdrawListing(c.env.DB, t.tenantId); status = "unpublished"; }
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "tenant.public_listing_updated", targetType: "tenant", targetId: t.tenantId });
-  return c.json({ ok: true, status: publish ? "published" : "unpublished" });
+  return c.json({ ok: true, status });
 });
 
 app.put("/branding", async (c) => {
@@ -124,7 +126,8 @@ app.post("/academic-years", async (c) => {
 // Staff
 app.get("/staff", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT * FROM staff WHERE tenant_id=? ORDER BY full_name", [t.tenantId]);
+  // Directory fields only. Identity numbers and addresses stay in /workforce/staff/:id.
+  const rows = await all(c.env.DB, "SELECT id, tenant_id, user_id, employee_no, full_name, role, department, category_code, campus_id, department_id, email, phone, status, created_at FROM staff WHERE tenant_id=? ORDER BY full_name", [t.tenantId]);
   return c.json({ staff: rows });
 });
 app.post("/staff", async (c) => {

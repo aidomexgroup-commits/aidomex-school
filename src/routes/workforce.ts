@@ -4,9 +4,10 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
 import { requireAuth, requireTenant, requirePermission } from "../middleware/auth";
-import {
-  effectiveRoleCodes, getScopeEnvelope, hasAnyPermission, resolveRoleCode, roleMembershipRole,
-} from "../lib/permissions";
+import { getScopeEnvelope, resolveRoleCode, roleMembershipRole } from "../lib/permissions";
+import { can as holds, classScope } from "../lib/access";
+import { auditGrantRefused, canGrantRole, missingPermissions } from "../lib/grants";
+import { endMembership, joinSchool } from "../lib/memberships";
 import { computeStaffCompletion, parseCsv, randomToken, hashToken } from "../lib/workforce";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -17,15 +18,38 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-async function can(c: any, permission: string): Promise<boolean> {
-  const user = c.get("user")!;
-  const membership = c.get("membership")!;
-  const roles = await effectiveRoleCodes(c.env.DB, membership.tenantId, user.id, membership.role);
-  return hasAnyPermission(c.env.DB, membership.tenantId, roles, permission);
+function can(c: any, permission: string): boolean {
+  return holds(c.get("access"), permission);
+}
+
+/** Refuses giving a role that holds more than the giver does. */
+async function refuseGrant(c: any, roleCode: string | null | undefined, targetType: string, targetId?: string) {
+  if (!roleCode || (await canGrantRole(c.env.DB, c.get("access")!, roleCode))) return null;
+  await auditGrantRefused(c.env, c.get("access")!, targetType, targetId, roleCode);
+  return c.json({ error: "you cannot give a role with more rights than your own", code: "grant_refused" }, 403);
+}
+
+/** Refuses acting on somebody whose current rights exceed the caller's. */
+async function refuseHigher(c: any, staffUserId: string | null | undefined, targetId: string) {
+  if (!staffUserId) return null;
+  const m = await first<any>(c.env.DB, "SELECT role FROM memberships WHERE tenant_id=? AND user_id=?", [c.get("tenant")!.tenantId, staffUserId]);
+  return m ? refuseGrant(c, m.role, "staff", targetId) : null;
+}
+
+/** A role's usual reach. Teaching roles start with no class until one is assigned. */
+async function defaultScope(db: D1Database, roleCode: string): Promise<string> {
+  const row = await first<any>(db, "SELECT default_scope FROM role_catalog WHERE code=?", [roleCode]);
+  return row?.default_scope || "tenant";
+}
+
+/** Only somebody whose own role reaches the whole school may hand out that reach. */
+function refuseScope(c: any, scopeType: string) {
+  if (scopeType !== "tenant" || classScope(c.get("access"), "roles.manage", "staff.write") === "all") return null;
+  return c.json({ error: "you cannot give access to the whole school", code: "grant_refused" }, 403);
 }
 
 async function requireAny(c: any, ...permissions: string[]) {
-  for (const p of permissions) if (await can(c, p)) return null;
+  if (permissions.some((p) => can(c, p))) return null;
   return c.json({ error: "forbidden" }, 403);
 }
 
@@ -77,6 +101,18 @@ const customRoleSchema = z.object({
   defaultScope: z.enum(["tenant", "campus", "department", "class", "self"]).optional(),
 });
 
+/** A school role may hold only known permissions that its author holds too. */
+async function refusePermissions(c: any, permissions: unknown, code: string) {
+  if (!Array.isArray(permissions) || permissions.some((p) => typeof p !== "string")) return c.json({ error: "permissions must be a list" }, 400);
+  const known = new Set((await all<any>(c.env.DB, "SELECT code FROM permission_catalog")).map((r) => r.code));
+  const unknown = permissions.filter((p) => !known.has(p));
+  if (unknown.length) return c.json({ error: `unknown permission ${unknown[0]}` }, 400);
+  const missing = missingPermissions(c.get("access")!, permissions);
+  if (!missing.length) return null;
+  await auditGrantRefused(c.env, c.get("access")!, "custom_role", undefined, code);
+  return c.json({ error: "you cannot give permissions you do not hold", code: "grant_refused", missing }, 403);
+}
+
 app.post("/roles", async (c) => {
   const t = c.get("tenant")!;
   const r = await requirePermission("roles.manage")(c); if (r) return r;
@@ -84,13 +120,16 @@ app.post("/roles", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
   const d = parsed.data;
   if (await resolveRoleCode(c.env.DB, t.tenantId, d.code)) return c.json({ error: "role code already exists" }, 409);
+  // Built-in role names carry built-in permissions, so they cannot be reused.
+  if (["owner", "admin", "teacher", "bursar", "staff", "parent", "student", "platform_admin"].includes(d.code)) return c.json({ error: "role code already exists" }, 409);
+  const bad = await refusePermissions(c, d.permissions, d.code); if (bad) return bad;
   const category = await first(c.env.DB, "SELECT code FROM role_categories WHERE code = ?", [d.categoryCode]);
   if (!category) return c.json({ error: "unknown category" }, 400);
   const id = newId("role");
   await run(c.env.DB, "INSERT INTO custom_roles (id, tenant_id, code, name, category_code, permissions_json) VALUES (?,?,?,?,?,?)",
     [id, t.tenantId, d.code, d.name, d.categoryCode, JSON.stringify(d.permissions)]);
   const user = c.get("user")!;
-  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "role.custom_created", targetType: "custom_role", targetId: id, metadata: { code: d.code } });
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "role.custom_created", targetType: "custom_role", targetId: id, metadata: { code: d.code, permissions: d.permissions } });
   return c.json({ id, code: d.code }, 201);
 });
 
@@ -102,6 +141,11 @@ app.put("/roles/:code", async (c) => {
   const custom = await first<any>(c.env.DB, "SELECT * FROM custom_roles WHERE tenant_id = ? AND code = ?", [t.tenantId, code]);
   const system = custom ? null : await first(c.env.DB, "SELECT code FROM role_catalog WHERE code = ?", [code]);
   if (!custom && !system) return c.json({ error: "not found" }, 404);
+
+  const higher = await refuseGrant(c, code, "role", code); if (higher) return higher;
+  if (custom && body.permissions !== undefined) {
+    const bad = await refusePermissions(c, body.permissions, code); if (bad) return bad;
+  }
 
   if (custom) {
     const fields: string[] = []; const vals: any[] = [];
@@ -117,7 +161,7 @@ app.put("/roles/:code", async (c) => {
       [t.tenantId, code, body.displayName ?? null, body.isActive === false ? 0 : 1]);
   }
   const user = c.get("user")!;
-  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: custom ? "role.custom_updated" : "role.configured", targetType: "role", targetId: code });
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: custom ? "role.custom_updated" : "role.configured", targetType: "role", targetId: code, metadata: { permissions: custom ? body.permissions : undefined, isActive: body.isActive } });
   return c.json({ ok: true });
 });
 
@@ -240,6 +284,8 @@ app.get("/staff/:id", async (c) => {
   if (!staff) return c.json({ error: "not found" }, 404);
   const env = await getScopeEnvelope(c.env.DB, t.tenantId, user.id, membership.role);
   const self = staff.user_id === user.id;
+  // Without a staff permission people may open their own record and no other.
+  if (!self && !can(c, "staff.read") && !can(c, "staff.write")) return c.json({ error: "not found" }, 404);
   if (!env.tenantWide && !self) {
     const allowed = (staff.campus_id && env.campuses.includes(staff.campus_id)) ||
       (staff.department_id && env.departments.includes(staff.department_id));
@@ -253,7 +299,7 @@ app.get("/staff/:id", async (c) => {
     all<any>(c.env.DB, "SELECT a.*, p.name AS position_name FROM staff_appointments a JOIN positions p ON p.id = a.position_id WHERE a.tenant_id = ? AND a.staff_id = ?", [t.tenantId, id]),
     all<any>(c.env.DB, "SELECT * FROM staff_contracts WHERE tenant_id = ? AND staff_id = ? ORDER BY created_at DESC", [t.tenantId, id]),
   ]);
-  const sensitive = self || (await can(c, "documents.read"));
+  const sensitive = self || can(c, "documents.read");
   const result = { ...staff };
   if (!sensitive) { delete result.national_id; delete result.address; delete result.date_of_birth; }
   return c.json({ staff: result, roles, qualifications: quals, documents: docs, emergencyContacts: emergency, appointments, contracts });
@@ -279,7 +325,7 @@ const staffSchema = z.object({
   notes: z.string().optional(),
   roles: z.array(z.object({
     roleCode: z.string().min(2),
-    scopeType: z.enum(["tenant", "campus", "department", "class", "subject", "self"]).default("tenant"),
+    scopeType: z.enum(["tenant", "campus", "department", "class", "subject", "self"]).optional(),
     scopeId: z.string().optional().nullable(),
     details: z.record(z.any()).optional(),
     expiresOn: z.string().optional().nullable(),
@@ -310,6 +356,9 @@ app.post("/staff", async (c) => {
     if (!(await resolveRoleCode(c.env.DB, t.tenantId, role.roleCode))) return c.json({ error: `unknown role ${role.roleCode}` }, 400);
   }
   if (d.roleCode && !(await resolveRoleCode(c.env.DB, t.tenantId, d.roleCode))) return c.json({ error: "unknown primary role" }, 400);
+  for (const code of new Set([d.roleCode, ...d.roles.map((x) => x.roleCode)])) {
+    const refused = await refuseGrant(c, code, "staff"); if (refused) return refused;
+  }
 
   if (d.email) {
     const dup = await first(c.env.DB, "SELECT id FROM staff WHERE tenant_id = ? AND lower(email) = lower(?)", [t.tenantId, d.email]);
@@ -318,6 +367,15 @@ app.post("/staff", async (c) => {
   if (d.employeeNo) {
     const dup = await first(c.env.DB, "SELECT id FROM staff WHERE tenant_id = ? AND employee_no = ?", [t.tenantId, d.employeeNo]);
     if (dup) return c.json({ error: "employee number already in use" }, 409);
+  }
+
+  type RoleInput = Omit<(typeof d.roles)[number], "scopeType"> & { scopeType?: string };
+  const wanted: RoleInput[] = d.roles.length ? d.roles : d.roleCode ? [{ roleCode: d.roleCode }] : [];
+  const roleList: (RoleInput & { scopeType: string })[] = [];
+  for (const role of wanted) {
+    const scopeType = role.scopeType || (await defaultScope(c.env.DB, role.roleCode));
+    const refused = refuseScope(c, scopeType); if (refused) return refused;
+    roleList.push({ ...role, scopeType });
   }
 
   const id = newId("stf");
@@ -332,7 +390,6 @@ app.post("/staff", async (c) => {
       d.categoryCode, d.campusId || null, d.departmentId || null, d.employmentType, d.startDate || null,
       "pending_approval", "pending_approval", completion, d.supervisorStaffId || null, d.notes || null]);
 
-  const roleList = d.roles.length ? d.roles : d.roleCode ? [{ roleCode: d.roleCode, scopeType: "tenant" as const, scopeId: null }] : [];
   for (const role of roleList) {
     await run(c.env.DB,
       "INSERT INTO staff_role_assignments (id, tenant_id, staff_id, role_code, scope_type, scope_id, details_json, expires_on, assigned_by) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -371,6 +428,7 @@ app.put("/staff/:id", async (c) => {
   const id = c.req.param("id");
   const existing = await first<any>(c.env.DB, "SELECT * FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, id]);
   if (!existing) return c.json({ error: "not found" }, 404);
+  const refused = await refuseHigher(c, existing.user_id, id); if (refused) return refused;
   const body = await c.req.json().catch(() => null) || {};
   const map: Record<string, string> = {
     fullName: "full_name", email: "email", phone: "phone", employeeNo: "employee_no", categoryCode: "category_code",
@@ -398,15 +456,20 @@ app.post("/staff/:id/roles", async (c) => {
   const user = c.get("user")!;
   const r = await requirePermission("roles.manage")(c); if (r) return r;
   const body = await c.req.json().catch(() => null) || {};
-  const staff = await first(c.env.DB, "SELECT id FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
+  const staff = await first<any>(c.env.DB, "SELECT id, user_id FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
   if (!staff) return c.json({ error: "not found" }, 404);
   if (!body.roleCode || !(await resolveRoleCode(c.env.DB, t.tenantId, body.roleCode))) return c.json({ error: "unknown role" }, 400);
+  const refused = await refuseGrant(c, body.roleCode, "staff", staff.id) || await refuseHigher(c, staff.user_id, staff.id);
+  if (refused) return refused;
+  const scopeType = body.scopeType || (await defaultScope(c.env.DB, body.roleCode));
+  if (!["tenant", "campus", "department", "class", "subject", "self"].includes(scopeType)) return c.json({ error: "invalid scope" }, 400);
+  const tooWide = refuseScope(c, scopeType); if (tooWide) return tooWide;
   const id = newId("sra");
   await run(c.env.DB,
     "INSERT INTO staff_role_assignments (id, tenant_id, staff_id, role_code, scope_type, scope_id, details_json, starts_on, expires_on, assigned_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
-    [id, t.tenantId, c.req.param("id"), body.roleCode, body.scopeType || "tenant", body.scopeId || null,
+    [id, t.tenantId, c.req.param("id"), body.roleCode, scopeType, body.scopeId || null,
       body.details ? JSON.stringify(body.details) : null, body.startsOn || null, body.expiresOn || null, user.id]);
-  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.role_assigned", targetType: "staff", targetId: c.req.param("id"), metadata: { role: body.roleCode, scope: body.scopeType, scopeId: body.scopeId } });
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.role_assigned", targetType: "staff", targetId: c.req.param("id"), metadata: { role: body.roleCode, scope: scopeType, scopeId: body.scopeId || null } });
   return c.json({ id }, 201);
 });
 
@@ -414,6 +477,9 @@ app.delete("/staff/:id/roles/:assignmentId", async (c) => {
   const t = c.get("tenant")!;
   const user = c.get("user")!;
   const r = await requirePermission("roles.manage")(c); if (r) return r;
+  const staff = await first<any>(c.env.DB, "SELECT id, user_id FROM staff WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  if (!staff) return c.json({ error: "not found" }, 404);
+  const refused = await refuseHigher(c, staff.user_id, staff.id); if (refused) return refused;
   await run(c.env.DB, "UPDATE staff_role_assignments SET status='revoked' WHERE tenant_id=? AND staff_id=? AND id=?",
     [t.tenantId, c.req.param("id"), c.req.param("assignmentId")]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.role_revoked", targetType: "staff", targetId: c.req.param("id"), metadata: { assignmentId: c.req.param("assignmentId") } });
@@ -424,6 +490,7 @@ app.post("/staff/:id/qualifications", async (c) => {
   const t = c.get("tenant")!;
   const r = await requirePermission("staff.write")(c); if (r) return r;
   const body = await c.req.json().catch(() => null) || {};
+  if (!(await first(c.env.DB, "SELECT id FROM staff WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]))) return c.json({ error: "not found" }, 404);
   if (!body.qualification) return c.json({ error: "qualification required" }, 400);
   const id = newId("qual");
   await run(c.env.DB,
@@ -464,14 +531,12 @@ app.post("/staff/:id/documents", async (c) => {
 app.get("/documents/:id", async (c) => {
   const t = c.get("tenant")!;
   const user = c.get("user")!;
-  const membership = c.get("membership")!;
   const doc = await first<any>(c.env.DB,
     "SELECT d.*, s.user_id AS staff_user_id FROM staff_documents d JOIN staff s ON s.id = d.staff_id WHERE d.tenant_id = ? AND d.id = ?",
     [t.tenantId, c.req.param("id")]);
   if (!doc) return c.json({ error: "not found" }, 404);
   const self = doc.staff_user_id === user.id;
-  const roles = await effectiveRoleCodes(c.env.DB, t.tenantId, user.id, membership.role);
-  if (!self && !(await hasAnyPermission(c.env.DB, t.tenantId, roles, "documents.read"))) {
+  if (!self && !can(c, "documents.read")) {
     await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.document_access_denied", targetType: "staff_document", targetId: doc.id });
     return c.json({ error: "forbidden" }, 403);
   }
@@ -528,23 +593,31 @@ app.post("/approvals/:id", async (c) => {
   const approval = await first<any>(c.env.DB, "SELECT * FROM onboarding_approvals WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
   if (!approval) return c.json({ error: "not found" }, 404);
   if (approval.status !== "pending") return c.json({ error: "already decided" }, 409);
+
+  const activates = approval.subject_type === "staff" && decision === "approved" && approval.stage === "role_approval";
+  const staff = activates
+    ? await first<any>(c.env.DB, "SELECT * FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, approval.subject_id])
+    : null;
+  if (staff) {
+    if (staff.user_id === user.id) return c.json({ error: "somebody else must approve your own role", code: "own_approval" }, 403);
+    const assigned = await all<any>(c.env.DB, "SELECT DISTINCT role_code FROM staff_role_assignments WHERE tenant_id=? AND staff_id=? AND status='active'", [t.tenantId, staff.id]);
+    for (const a of assigned) {
+      const refused = await refuseGrant(c, a.role_code, "staff", staff.id); if (refused) return refused;
+    }
+    if (staff.user_id) {
+      const primary = await first<any>(c.env.DB, "SELECT role_code FROM staff_role_assignments WHERE tenant_id=? AND staff_id=? AND status='active' ORDER BY created_at LIMIT 1", [t.tenantId, staff.id]);
+      const role = primary ? await roleMembershipRole(c.env.DB, t.tenantId, primary.role_code) : "staff";
+      const joined = await joinSchool({ env: c.env, tenantId: t.tenantId, userId: staff.user_id, actorUserId: user.id, role, reason: "onboarding approved" });
+      if (!joined.ok) return c.json({ error: "this person's access was suspended; restore it before approving", code: joined.code }, 409);
+    }
+  }
   await run(c.env.DB, "UPDATE onboarding_approvals SET status=?, notes=?, decided_by=?, decided_at=? WHERE tenant_id=? AND id=?",
     [decision, body.notes || null, user.id, new Date().toISOString(), t.tenantId, approval.id]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: `onboarding.approval_${decision}`, targetType: "onboarding_approval", targetId: approval.id, metadata: { subjectType: approval.subject_type, subjectId: approval.subject_id, stage: approval.stage } });
 
-  if (approval.subject_type === "staff" && decision === "approved" && approval.stage === "role_approval") {
-    const staff = await first<any>(c.env.DB, "SELECT * FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, approval.subject_id]);
-    if (staff) {
-      await run(c.env.DB, "UPDATE staff SET status='active', onboarding_status='approved', updated_at=? WHERE tenant_id=? AND id=?",
-        [new Date().toISOString(), t.tenantId, staff.id]);
-      if (staff.user_id) {
-        const primary = await first<any>(c.env.DB, "SELECT role_code FROM staff_role_assignments WHERE tenant_id=? AND staff_id=? AND status='active' ORDER BY created_at LIMIT 1", [t.tenantId, staff.id]);
-        const membershipRole = primary ? await roleMembershipRole(c.env.DB, t.tenantId, primary.role_code) : "staff";
-        const existing = await first(c.env.DB, "SELECT id FROM memberships WHERE tenant_id=? AND user_id=?", [t.tenantId, staff.user_id]);
-        if (existing) await run(c.env.DB, "UPDATE memberships SET status='active', role=? WHERE tenant_id=? AND user_id=?", [membershipRole, t.tenantId, staff.user_id]);
-        else await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), t.tenantId, staff.user_id, membershipRole, "active"]);
-      }
-    }
+  if (staff) {
+    await run(c.env.DB, "UPDATE staff SET status='active', onboarding_status='approved', updated_at=? WHERE tenant_id=? AND id=?",
+      [new Date().toISOString(), t.tenantId, staff.id]);
   }
   return c.json({ ok: true, status: decision });
 });
@@ -568,8 +641,15 @@ app.post("/invitations", async (c) => {
   const body = await c.req.json().catch(() => null) || {};
   if (!body.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) return c.json({ error: "valid email required" }, 400);
   if (body.roleCode && !(await resolveRoleCode(c.env.DB, t.tenantId, body.roleCode))) return c.json({ error: "unknown role" }, 400);
-  const staff = body.staffId ? await first<any>(c.env.DB, "SELECT id FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, body.staffId]) : null;
+  const staff = body.staffId ? await first<any>(c.env.DB, "SELECT id, user_id FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, body.staffId]) : null;
   if (body.staffId && !staff) return c.json({ error: "staff not found" }, 404);
+  const assigned = staff
+    ? await all<any>(c.env.DB, "SELECT DISTINCT role_code FROM staff_role_assignments WHERE tenant_id=? AND staff_id=? AND status='active'", [t.tenantId, staff.id])
+    : [];
+  for (const code of new Set([body.roleCode || "staff", ...assigned.map((a) => a.role_code)])) {
+    const refused = await refuseGrant(c, code, "staff_invitation"); if (refused) return refused;
+  }
+  if (staff?.user_id) return c.json({ error: "this staff record already has an account" }, 409);
   const token = randomToken();
   const id = newId("inv");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -593,15 +673,18 @@ app.post("/invitations", async (c) => {
     inviterName: user.fullName,
     roleName: roleRow?.name || body.roleCode || null,
   });
-  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.invited", targetType: "staff_invitation", targetId: id, metadata: { email: body.email, role: body.roleCode || null } });
-  return c.json({ id, token, expiresAt }, 201);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.invited", targetType: "staff_invitation", targetId: id, metadata: { role: body.roleCode || null, staffId: body.staffId || null } });
+  // The link goes only to the invited address. Showing it here would let the
+  // sender join as somebody else.
+  return c.json({ id, expiresAt, sentTo: body.email.toLowerCase() }, 201);
 });
 
 app.post("/invitations/:id/revoke", async (c) => {
   const t = c.get("tenant")!;
   const user = c.get("user")!;
   const r = await requirePermission("invitations.manage")(c); if (r) return r;
-  await run(c.env.DB, "UPDATE staff_invitations SET status='revoked' WHERE tenant_id=? AND id=? AND status='pending'", [t.tenantId, c.req.param("id")]);
+  const res = await run(c.env.DB, "UPDATE staff_invitations SET status='revoked' WHERE tenant_id=? AND id=? AND status='pending'", [t.tenantId, c.req.param("id")]);
+  if (!res.meta?.changes) return c.json({ error: "no pending invitation found" }, 404);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.invitation_revoked", targetType: "staff_invitation", targetId: c.req.param("id") });
   return c.json({ ok: true });
 });
@@ -636,6 +719,19 @@ app.post("/import", async (c) => {
     if (roleCode && !(await resolveRoleCode(c.env.DB, t.tenantId, roleCode))) {
       skipped.push({ row: index + 2, reason: `unknown role ${roleCode}` }); continue;
     }
+    if (roleCode && !(await canGrantRole(c.env.DB, c.get("access")!, roleCode))) {
+      skipped.push({ row: index + 2, reason: `you cannot give the role ${roleCode}` }); continue;
+    }
+    if (row.campus_id && !(await first(c.env.DB, "SELECT id FROM campuses WHERE tenant_id = ? AND id = ?", [t.tenantId, row.campus_id]))) {
+      skipped.push({ row: index + 2, reason: "unknown campus_id" }); continue;
+    }
+    if (row.department_id && !(await first(c.env.DB, "SELECT id FROM departments WHERE tenant_id = ? AND id = ?", [t.tenantId, row.department_id]))) {
+      skipped.push({ row: index + 2, reason: "unknown department_id" }); continue;
+    }
+    const scopeType = roleCode ? await defaultScope(c.env.DB, roleCode) : "self";
+    if (roleCode && refuseScope(c, scopeType)) {
+      skipped.push({ row: index + 2, reason: `you cannot give the role ${roleCode} for the whole school` }); continue;
+    }
     const id = newId("stf");
     await run(c.env.DB,
       `INSERT INTO staff (id, tenant_id, employee_no, full_name, role, email, phone, category_code, campus_id, department_id, employment_type, status, onboarding_status, onboarding_pct)
@@ -644,7 +740,7 @@ app.post("/import", async (c) => {
         row.campus_id || null, row.department_id || null, row.employment_type || "permanent", "pending_approval", "imported", 40]);
     if (roleCode) {
       await run(c.env.DB, "INSERT INTO staff_role_assignments (id, tenant_id, staff_id, role_code, scope_type, assigned_by) VALUES (?,?,?,?,?,?)",
-        [newId("sra"), t.tenantId, id, roleCode, "tenant", user.id]);
+        [newId("sra"), t.tenantId, id, roleCode, scopeType, user.id]);
     }
     created.push(id);
   }
@@ -696,11 +792,16 @@ app.post("/staff/:id/exit", async (c) => {
   const staff = await first<any>(c.env.DB, "SELECT * FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
   if (!staff) return c.json({ error: "not found" }, 404);
   const body = await c.req.json().catch(() => null) || {};
+  const refused = await refuseHigher(c, staff.user_id, staff.id); if (refused) return refused;
+  // Access ends first: if that is refused, nothing else has changed.
+  if (staff.user_id && await first(c.env.DB, "SELECT id FROM memberships WHERE tenant_id=? AND user_id=?", [t.tenantId, staff.user_id])) {
+    const ended = await endMembership({ env: c.env, tenantId: t.tenantId, userId: staff.user_id, actorUserId: user.id, status: "suspended", reason: body.reason || "staff exit" });
+    if (!ended) return c.json({ error: "a school must keep at least one active administrator", code: "last_admin" }, 409);
+  }
   await run(c.env.DB, "UPDATE staff SET status='exited', end_date=?, updated_at=? WHERE tenant_id=? AND id=?",
     [body.endDate || new Date().toISOString().slice(0, 10), new Date().toISOString(), t.tenantId, staff.id]);
   await run(c.env.DB, "UPDATE staff_role_assignments SET status='revoked' WHERE tenant_id=? AND staff_id=?", [t.tenantId, staff.id]);
   await run(c.env.DB, "UPDATE staff_appointments SET status='ended', end_date=? WHERE tenant_id=? AND staff_id=?", [body.endDate || new Date().toISOString().slice(0, 10), t.tenantId, staff.id]);
-  if (staff.user_id) await run(c.env.DB, "UPDATE memberships SET status='suspended' WHERE tenant_id=? AND user_id=?", [t.tenantId, staff.user_id]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.exited", targetType: "staff", targetId: staff.id, metadata: { reason: body.reason || null } });
   return c.json({ ok: true });
 });
@@ -710,7 +811,7 @@ app.post("/staff/:id/exit", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/dashboard", async (c) => {
   const t = c.get("tenant")!;
-  const r = await requireAny(c, "staff.read", "reports.view"); if (r) return r;
+  const r = await requireAny(c, "staff.read"); if (r) return r;
   const tenantId = t.tenantId;
   const [totals, byCategory, byCampus, byDepartment, pendingDocs, pendingApprovals, invites, expired, incomplete, students, guardians] = await Promise.all([
     first<any>(c.env.DB, "SELECT COUNT(*) AS total, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN onboarding_status IN ('draft','pending_approval','imported') THEN 1 ELSE 0 END) AS pending FROM staff WHERE tenant_id=?", [tenantId]),

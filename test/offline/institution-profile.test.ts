@@ -226,6 +226,8 @@ describe("institution profile, media security and public landing page", () => {
     const draftMedia = await workerFetch(env, `${baseUrl()}/api/public/media/${logo2.id}`);
     expect(draftMedia.status).toBe(404);
 
+    // An approved school publishes at once (approval is tested in registration.test.ts).
+    await env.DB.prepare("UPDATE tenants SET listing_review = 'approved' WHERE id = ?").bind(alpha.tenantId).run();
     // Publish, then verify public page exposes only approved public data.
     const pub = await workerFetch(env, `${baseUrl()}/api/institution/publish`, { method: "POST", headers: auth, body: "{}" });
     expect(pub.status).toBe(200);

@@ -4,6 +4,7 @@ import { useAuth } from "../auth/AuthContext";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
+import LegalChecks, { HiddenField, SCHOOL_DOCS, acceptance, allAccepted } from "../components/LegalChecks";
 
 /**
  * Roles that may found a school. Every other catalogue role (teachers, bursars,
@@ -67,7 +68,6 @@ function failureMessage(e: any): string {
       ? `Please wait ${wait} seconds before requesting another code.`
       : "Please wait before requesting another code.";
   }
-  if (e?.status === 400) return "Enter a valid email address.";
   return e?.message || "Something went wrong. Please try again.";
 }
 
@@ -86,18 +86,12 @@ export default function RegisterSchool() {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
-  const [agreed, setAgreed] = useState({ terms: false, privacy: false, service_agreement: false, dpa: false });
-  const legalDocs = [
-    { id: "terms", title: "Terms and Conditions", url: "/legal/terms" },
-    { id: "privacy", title: "Privacy Policy", url: "/legal/privacy" },
-    { id: "service_agreement", title: "School Service Agreement", url: "/legal/service_agreement" },
-    { id: "dpa", title: "Data Processing Agreement", url: "/legal/dpa" },
-  ] as const;
-  const allAgreed = legalDocs.every((d) => agreed[d.id]);
-  const legalAcceptance = {
-    accepted: allAgreed,
-    documents: legalDocs.filter((d) => agreed[d.id]).map((d) => ({ id: d.id, version: "1.0" })),
-  };
+  const [agreed, setAgreed] = useState<Record<string, boolean>>({});
+  const [website, setWebsite] = useState("");
+  // The code works once. After it, a retry must not ask for it again.
+  const [verified, setVerified] = useState(false);
+  const [similar, setSimilar] = useState<{ name: string; slug: string }[] | null>(null);
+  const allAgreed = allAccepted(SCHOOL_DOCS, agreed);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -119,21 +113,19 @@ export default function RegisterSchool() {
     finally { setLoading(false); }
   };
 
-  const verify = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const create = async (notDuplicate = false) => {
     setErr(""); setLoading(true);
     try {
-      await verifyEmailCode(form.email, code.trim(), undefined, form.adminName);
-      await createSchool({
-        schoolName: form.schoolName,
-        adminName: form.adminName,
-        roleCode: form.roleCode,
-        legalAcceptance,
-      });
+      if (!verified) { await verifyEmailCode(form.email, code.trim(), undefined, form.adminName); setVerified(true); }
+      await createSchool({ ...form, website, notDuplicate, legalAcceptance: acceptance(SCHOOL_DOCS, agreed) });
       nav("/institution-setup");
-    } catch (e: any) { setErr(failureMessage(e)); }
+    } catch (e: any) {
+      if (e?.code === "similar_school") setSimilar(e.data?.schools || []);
+      else setErr(failureMessage(e));
+    }
     finally { setLoading(false); }
   };
+  const verify = (e: React.FormEvent) => { e.preventDefault(); void create(); };
 
   return (
     <div className="min-h-screen bg-muted flex items-center justify-center px-4">
@@ -166,28 +158,29 @@ export default function RegisterSchool() {
                   ))}
                 </select>
               </label>
-              <div className="rounded-lg border border-border p-3 space-y-2">
-                <p className="text-xs font-semibold text-text">Required legal documents</p>
-                {legalDocs.map((d) => (
-                  <label key={d.id} className="flex items-start gap-2 text-xs text-text-muted">
-                    <input
-                      type="checkbox"
-                      checked={agreed[d.id]}
-                      onChange={(e) => setAgreed({ ...agreed, [d.id]: e.target.checked })}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      I have read and accept the{" "}
-                      <Link to={d.url} target="_blank" className="text-brand underline">{d.title}</Link>{" "}
-                      (version 1.0).
-                    </span>
-                  </label>
-                ))}
-              </div>
+              <HiddenField value={website} onChange={setWebsite} />
+              <LegalChecks docs={SCHOOL_DOCS} agreed={agreed} onChange={setAgreed} />
               {err && <p className="text-red-600 text-sm">{err}</p>}
               <Button disabled={loading || !allAgreed} className="w-full">
                 {loading ? "Sending code…" : allAgreed ? "Send my verification code" : "Accept legal documents to continue"}
               </Button>
+            </form>
+          ) : similar ? (
+            <div className="space-y-4 text-sm text-text">
+              <h2 className="text-base font-semibold">Is your school already registered?</h2>
+              <p>A school with a very similar name is already here{similar.length ? ":" : "."}</p>
+              {similar.length > 0 && <ul className="list-disc pl-5">{similar.map((s) => <li key={s.slug}><Link to={`/schools/${s.slug}`} target="_blank" className="font-medium text-brand underline">{s.name}</Link></li>)}</ul>}
+              <p className="text-text-muted">If it is yours, ask its administrator to invite you. If it is a different school, continue.</p>
+              {err && <p role="alert" className="text-red-600">{err}</p>}
+              <Button className="w-full" disabled={loading} onClick={() => void create(true)}>{loading ? "Creating…" : "It is a different school. Create it"}</Button>
+              <Button variant="secondary" className="w-full" disabled={loading} onClick={() => { setSimilar(null); setErr(""); }}>Change the name</Button>
+            </div>
+          ) : verified ? (
+            <form onSubmit={verify} className="space-y-4">
+              <p className="text-sm text-text-muted">Your email address is confirmed.</p>
+              <label className="block text-sm font-medium text-text">School name<Input className="mt-1" value={form.schoolName} onChange={set("schoolName")} minLength={2} maxLength={120} required /></label>
+              {err && <p role="alert" className="text-red-600 text-sm">{err}</p>}
+              <Button disabled={loading} className="w-full">{loading ? "Creating…" : "Create school"}</Button>
             </form>
           ) : (
             <form onSubmit={verify} className="space-y-4">
@@ -236,9 +229,8 @@ export default function RegisterSchool() {
           )}
 
           <p className="mt-4 text-xs text-text-muted">
-            Joining as a teacher, bursar, support staff member, student or parent? Your school
-            administrator sends you an invitation —{" "}
-            <Link to="/accept-invitation" className="text-brand font-medium hover:underline">accept it here</Link>.
+            Are you a parent? <Link to="/register/parent" className="text-brand font-medium hover:underline">Create a parent account</Link>.
+            Teachers and staff join with the invitation their school sends by email.
           </p>
           <div className="mt-4 text-center text-sm text-text-muted">
             Already registered? <Link to="/login" className="text-brand font-medium hover:underline">Sign in</Link>

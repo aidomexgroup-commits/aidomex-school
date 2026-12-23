@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
-import { hashPassword, verifyPassword, signToken } from "../lib/auth";
+import { hashPassword, verifyPassword } from "../lib/auth";
 import { hashToken, randomToken } from "../lib/workforce";
 import { roleMembershipRole } from "../lib/permissions";
+import { userCanGrantRole } from "../lib/grants";
+import { joinSchool } from "../lib/memberships";
 import { audit } from "../lib/audit";
 import { sendOtpEmail, sendPasswordResetEmail, EmailDeliveryError, classifyResendFailure } from "../lib/email";
 import { provisionSchoolEmail } from "../lib/school-email";
@@ -28,12 +30,15 @@ import { z } from "zod";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-import { normalizeSlug, isReserved, uniqueSuffix } from "../lib/slug";
+import { normalizeSlug, isReserved } from "../lib/slug";
+import { afterReply, refuseBots } from "../lib/bot-check";
+import { createSchool, flagSignup, freeSlug, isThrowaway, similarSchools } from "../lib/registration";
 import {
   INSTITUTION_REQUIRED_DOCS,
   USER_REQUIRED_DOCS,
   validateLegalAcceptance,
   recordLegalAcceptance,
+  pendingLegalDocs,
 } from "../lib/legal";
 
 // Passwords are always PBKDF2 strings. This sentinel can never verify, so a
@@ -57,15 +62,12 @@ function retryAfter(c: any, seconds: number, message: string) {
   return c.json({ error: message, retryAfter: seconds }, 429);
 }
 
-// override: real implementation
-async function uniqueSlugDb(db: D1Database, base: string): Promise<string> {
-  let slug = base;
-  let i = 1;
-  while (true) {
-    const row = await first(db, "SELECT id FROM tenants WHERE slug = ?", [slug]);
-    if (!row) return slug;
-    slug = `${base}${i++}`;
-  }
+/** Compared when there is no password to check, so the reply takes the same time. */
+const NO_PASSWORD_HASH = `pbkdf2$100000$${"0".repeat(32)}$${"0".repeat(64)}`;
+
+/** Accounts made without proof of the address may not create anything yet. */
+async function emailIsConfirmed(db: D1Database, userId: string): Promise<boolean> {
+  return !!(await first<any>(db, "SELECT email_verified_at FROM platform_users WHERE id = ?", [userId]))?.email_verified_at;
 }
 
 const registerSchema = z.object({
@@ -79,11 +81,11 @@ const registerSchema = z.object({
  * Deprecated. Superseded by POST /api/auth/otp/request followed by
  * POST /api/auth/school/register.
  *
- * The endpoint still provisions the school and account for a new address so
- * existing integrations keep working, but it never issues a session and it
- * answers identically whether or not the address is already registered, so it
- * can no longer be used to enumerate accounts. The owner signs in afterwards
- * with an email code (or password).
+ * The endpoint still provisions the school and account for a new address, but
+ * nobody has proved that address yet. So it never issues a session and the
+ * password sent here is not used: the owner gets in with an email code, which
+ * confirms the address, and can then choose a password. It answers the same,
+ * and as fast, whether or not the address is already registered.
  */
 app.post("/register-school", async (c) => {
   c.header("Deprecation", "true");
@@ -100,25 +102,26 @@ app.post("/register-school", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
-  const { schoolName, adminName, password } = parsed.data;
+  const { schoolName, adminName } = parsed.data;
   const email = normalizeEmail(parsed.data.email);
   const legal = validateLegalAcceptance(body, INSTITUTION_REQUIRED_DOCS);
   if (!legal.ok) {
     return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
   }
 
-  const existing = await first(c.env.DB, "SELECT id FROM platform_users WHERE lower(email) = ?", [email]);
-  if (!existing) {
-    const base = normalizeSlug(schoolName);
-    if (isReserved(base)) return c.json({ error: "school name reserved" }, 400);
-    const slug = await uniqueSlugDb(c.env.DB, base);
+  if (isReserved(normalizeSlug(schoolName))) return c.json({ error: "school name reserved" }, 400);
+
+  await afterReply(c, async () => {
+    const existing = await first(c.env.DB, "SELECT id FROM platform_users WHERE lower(email) = ?", [email]);
+    if (existing) return;
+    const similar = await similarSchools(c.env.DB, schoolName);
+    const slug = await freeSlug(c.env.DB, normalizeSlug(schoolName));
 
     const tenantId = newId("ten");
     const userId = newId("usr");
-    const pw = await hashPassword(password);
 
     await run(c.env.DB, "INSERT INTO tenants (id, slug, name, status) VALUES (?,?,?,?)", [tenantId, slug, schoolName, "trial"]);
-    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)", [userId, email, pw, adminName]);
+    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)", [userId, email, UNUSABLE_PASSWORD_HASH, adminName]);
     await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), tenantId, userId, "owner", "active"]);
     // trial subscription on starter plan
     await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [newId("sub"), tenantId, "plan_starter", "trial"]);
@@ -148,14 +151,16 @@ app.post("/register-school", async (c) => {
       targetId: tenantId,
       metadata: { method: "legacy_password_registration" },
     });
+    await flagSignup(c.env.DB, userId, tenantId, "email_not_confirmed");
+    if (similar.length) await flagSignup(c.env.DB, userId, tenantId, "similar_school", similar.map((s) => s.slug).join(", "));
     await recordAuthEvent(c.env.DB, { event: "school_provisioned", userId, ipHash });
-  }
+  });
 
   return c.json(
     {
       ok: true,
       status: "sign_in_required",
-      message: "Sign in with an email code or your password to continue.",
+      message: "Sign in with an email code to confirm your address and continue.",
     },
     202,
   );
@@ -182,44 +187,46 @@ app.post("/login", async (c) => {
   const email = normalizeEmail(parsed.data.email);
   const { password, tenantSlug } = parsed.data;
 
+  // Counted before the account is looked up, so the limit says nothing about
+  // whether the address exists.
+  const limits: [string, number][] = [
+    [`login:email:${await hashIdentifier(otpSecret(c.env), "email", email)}`, 10],
+    [`login:ip:${await hashIdentifier(otpSecret(c.env), "ip", clientIp(c.req.raw))}`, 60],
+  ];
+  for (const [key, max] of limits) {
+    const limit = await rateLimit(c.env.DB, key, max, 10 * 60 * 1000);
+    if (!limit.allowed) return retryAfter(c, limit.retryAfterSeconds, "too many attempts");
+  }
+
   const user = await first<any>(
     c.env.DB,
-    "SELECT id, email, password_hash, full_name, is_platform_admin, status FROM platform_users WHERE lower(email) = ?",
+    "SELECT id, email, password_hash, full_name, status FROM platform_users WHERE lower(email) = ?",
     [email],
   );
-  if (!user) return c.json({ error: INVALID_LOGIN_MESSAGE, code: "invalid_credentials" }, 401);
+
+  // Passwordless accounts carry a sentinel that can never verify. They must use
+  // an email code or complete a password reset before password sign-in works.
+  // The same work is done when there is no account at all.
+  const usable = !!user?.password_hash?.startsWith("pbkdf2$");
+  const matches = await verifyPassword(password, usable ? user.password_hash : NO_PASSWORD_HASH);
+  if (!usable || !matches) return c.json({ error: INVALID_LOGIN_MESSAGE, code: "invalid_credentials" }, 401);
+  // Only somebody who knows the password learns that the account is suspended.
   if (user.status && user.status !== "active") {
     return c.json({ error: ACCOUNT_UNAVAILABLE_MESSAGE, code: "account_unavailable" }, 403);
   }
 
-  // Passwordless accounts carry a sentinel that can never verify. They must use
-  // an email code or complete a password reset before password sign-in works.
-  const ok = user.password_hash?.startsWith("pbkdf2$")
-    ? await verifyPassword(password, user.password_hash)
-    : false;
-  if (!ok) return c.json({ error: INVALID_LOGIN_MESSAGE, code: "invalid_credentials" }, 401);
-
-  let tenantSlugFinal: string | null = tenantSlug || null;
-  if (!user.is_platform_admin) {
-    // Resolve from an active membership when no slug was supplied.
-    const m = await first<any>(
-      c.env.DB,
-      `SELECT t.slug FROM memberships m
-         JOIN tenants t ON t.id = m.tenant_id
-        WHERE m.user_id = ? AND m.status = 'active' AND t.status != 'suspended'
-        ORDER BY m.created_at LIMIT 1`,
-      [user.id],
-    );
-    if (tenantSlugFinal) {
-      if (!m && !user.is_platform_admin) {
-        // Still allow sign-in so the user can reach the workspace selector, but
-        // never attach them to a tenant they do not belong to.
-        tenantSlugFinal = null;
-      }
-    } else if (m) {
-      tenantSlugFinal = m.slug;
-    }
-  }
+  // A requested school counts only with an active membership in it. Otherwise the
+  // person is still signed in, but attached to no school.
+  const membership = await first<any>(
+    c.env.DB,
+    `SELECT t.slug FROM memberships m
+       JOIN tenants t ON t.id = m.tenant_id
+      WHERE m.user_id = ? AND m.status = 'active' AND t.status NOT IN ('suspended','cancelled')
+        AND (? IS NULL OR t.slug = ?)
+      ORDER BY m.created_at LIMIT 1`,
+    [user.id, tenantSlug || null, tenantSlug || null],
+  );
+  const tenantSlugFinal: string | null = membership?.slug || null;
 
   const session = await createSession(
     c.env,
@@ -227,7 +234,7 @@ app.post("/login", async (c) => {
       id: user.id,
       email: user.email,
       fullName: user.full_name,
-      isPlatformAdmin: !!user.is_platform_admin,
+      isPlatformAdmin: false,
     },
     { tenantSlug: tenantSlugFinal, request: c.req.raw },
   );
@@ -250,7 +257,6 @@ app.post("/login", async (c) => {
       id: user.id,
       email: user.email,
       name: user.full_name,
-      platformAdmin: !!user.is_platform_admin,
     },
     tenantSlug: tenantSlugFinal,
   });
@@ -260,7 +266,7 @@ app.post("/login", async (c) => {
 // Password recovery
 // ---------------------------------------------------------------------------
 
-const forgotPasswordSchema = z.object({ email: z.string().email().max(254) });
+const forgotPasswordSchema = z.object({ email: z.string().email().max(254), tenantSlug: z.string().regex(/^[a-z0-9-]{1,63}$/).optional() });
 
 /**
  * Starts a password reset. The response is always the same generic message so
@@ -301,13 +307,14 @@ app.post("/forgot-password", async (c) => {
     message: "If an account exists for this email address, password reset instructions will be sent.",
   };
 
-  const user = await first<any>(
-    c.env.DB,
-    "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
-    [email],
-  );
-
-  if (user && (!user.status || user.status === "active")) {
+  // After the reply: sending an email takes time that would show an account exists.
+  await afterReply(c, async () => {
+    const user = await first<any>(
+      c.env.DB,
+      "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
+      [email],
+    );
+    if (!user || (user.status && user.status !== "active")) return;
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString();
     const token = randomToken();
@@ -326,7 +333,7 @@ app.post("/forgot-password", async (c) => {
       [newId("prt"), user.id, tokenHash, expiresAt, now, ipHash],
     );
 
-    const resetUrl = `${appUrl(c.env)}/reset-password?token=${encodeURIComponent(token)}`;
+    const resetUrl = `${appUrl(c.env)}/reset-password?token=${encodeURIComponent(token)}${parsed.data.tenantSlug ? `&school=${parsed.data.tenantSlug}` : ""}`;
     try {
       await sendPasswordResetEmail(c.env, {
         to: user.email,
@@ -340,7 +347,7 @@ app.post("/forgot-password", async (c) => {
       console.error("password reset email delivery failed", { code: reason });
     }
     await recordAuthEvent(c.env.DB, { event: "password_reset_requested", userId: user.id, emailHash, ipHash });
-  }
+  });
 
   c.header("Cache-Control", "no-store");
   return c.json(generic);
@@ -501,7 +508,11 @@ function deliveryFailureResponse(c: any, kind: string) {
 const otpRequestSchema = z.object({
   email: z.string().email().max(254),
   tenantSlug: z.string().min(1).max(63).optional(),
+  humanToken: z.string().max(2048).optional(),
 });
+
+/** Codes one internet address may ask for in an hour before the bot check appears. */
+const CODES_BEFORE_BOT_CHECK = 5;
 
 /**
  * Requests a sign-in code. The response is identical whether or not an account
@@ -537,6 +548,9 @@ app.post("/otp/request", async (c) => {
   if (!ipLimit.allowed) {
     await recordAuthEvent(c.env.DB, { event: "otp_rate_limited", emailHash, ipHash });
     return retryAfter(c, ipLimit.retryAfterSeconds, "too many requests");
+  }
+  if (ipLimit.count > CODES_BEFORE_BOT_CHECK) {
+    const bot = await refuseBots(c, parsed.data.humanToken); if (bot) return bot;
   }
   const emailLimit = await rateLimit(c.env.DB, `otp:req:email:${emailHash}`, OTP_REQUESTS_PER_HOUR, 60 * 60 * 1000);
   if (!emailLimit.allowed) {
@@ -681,7 +695,7 @@ app.post("/otp/verify", async (c) => {
   const now = new Date().toISOString();
   let user = await first<any>(
     c.env.DB,
-    "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE lower(email) = ?",
+    "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
     [email],
   );
   let isNewUser = false;
@@ -702,11 +716,13 @@ app.post("/otp/verify", async (c) => {
       // A concurrent first sign-in won the insert; use that account.
       user = await first<any>(
         c.env.DB,
-        "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE lower(email) = ?",
+        "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
         [email],
       );
       if (!user) return c.json({ error: "unable to create account" }, 500);
     }
+  } else if (user.status && user.status !== "active") {
+    return c.json({ error: ACCOUNT_UNAVAILABLE_MESSAGE, code: "account_unavailable" }, 403);
   } else {
     await run(
       c.env.DB,
@@ -723,18 +739,17 @@ app.post("/otp/verify", async (c) => {
       c.env.DB,
       `SELECT m.role, t.id AS tenant_id, t.slug, t.name
          FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-        WHERE m.user_id = ? AND m.status = 'active' AND t.slug = ?`,
+        WHERE m.user_id = ? AND m.status = 'active' AND t.slug = ? AND t.status NOT IN ('suspended','cancelled')`,
       [user.id, parsed.data.tenantSlug],
     );
-    if (!membership && !user.is_platform_admin) {
-      return c.json({ error: "no access to this school" }, 403);
-    }
+    // Without a membership the person is signed in but attached to no school,
+    // the same as with a password. The browser explains and offers a request.
   } else {
     membership = await first<any>(
       c.env.DB,
       `SELECT m.role, t.id AS tenant_id, t.slug, t.name
          FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-        WHERE m.user_id = ? AND m.status = 'active' AND t.status != 'suspended'
+        WHERE m.user_id = ? AND m.status = 'active' AND t.status NOT IN ('suspended','cancelled')
         ORDER BY m.created_at LIMIT 1`,
       [user.id],
     );
@@ -746,9 +761,9 @@ app.post("/otp/verify", async (c) => {
       id: user.id,
       email: user.email,
       fullName: user.full_name,
-      isPlatformAdmin: !!user.is_platform_admin,
+      isPlatformAdmin: false,
     },
-    { tenantSlug: membership?.slug || parsed.data.tenantSlug || null, request: c.req.raw },
+    { tenantSlug: membership?.slug || null, request: c.req.raw },
   );
 
   await recordAuthEvent(c.env.DB, { event: "otp_verified", userId: user.id, emailHash, ipHash });
@@ -771,7 +786,6 @@ app.post("/otp/verify", async (c) => {
       id: user.id,
       email: user.email,
       name: user.full_name,
-      platformAdmin: !!user.is_platform_admin,
     },
     tenantSlug: membership?.slug || null,
     membership: membership
@@ -822,6 +836,38 @@ app.post("/invitation/accept", async (c) => {
   const tenant = await first<any>(c.env.DB, "SELECT id, slug, name FROM tenants WHERE id = ?", [invite.tenant_id]);
   if (!tenant) return c.json({ error: "school not found" }, 404);
 
+  const roleCode = invite.role_code || "staff";
+  // The sender must still be allowed to give this role: they may have left, or
+  // the invitation may be older than this rule.
+  // Roles already on the linked staff record come with it, so they count too.
+  const assigned = invite.staff_id
+    ? await all<any>(c.env.DB, "SELECT DISTINCT role_code FROM staff_role_assignments WHERE tenant_id = ? AND staff_id = ? AND status = 'active'", [invite.tenant_id, invite.staff_id])
+    : [];
+  let allowed = true;
+  for (const code of new Set([roleCode, ...assigned.map((a) => a.role_code as string)])) {
+    allowed = allowed && (await userCanGrantRole(c.env.DB, invite.tenant_id, invite.invited_by, code));
+  }
+  if (!allowed) {
+    return c.json({ error: "this invitation can no longer be used; ask the school for a new one", code: "invitation_not_valid" }, 409);
+  }
+  const blocked = await first(
+    c.env.DB,
+    "SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ? AND status IN ('suspended','revoked')",
+    [invite.tenant_id, user.id],
+  );
+  if (blocked) {
+    return c.json({ error: "your access to this school was ended; please contact the school", code: "membership_suspended" }, 403);
+  }
+
+  // Single use: only the request that changes the status may continue.
+  const acceptedAt = new Date().toISOString();
+  const claimed = await run(
+    c.env.DB,
+    "UPDATE staff_invitations SET status = 'accepted', accepted_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?",
+    [acceptedAt, invite.id, acceptedAt],
+  );
+  if (!claimed.meta?.changes) return c.json({ error: "invitation is no longer valid" }, 409);
+
   if (parsed.data.fullName) {
     await run(c.env.DB, "UPDATE platform_users SET full_name = ? WHERE id = ? AND (full_name = '' OR full_name IS NULL)", [
       parsed.data.fullName,
@@ -829,35 +875,25 @@ app.post("/invitation/accept", async (c) => {
     ]);
   }
 
-  const membershipRole = invite.role_code
-    ? await roleMembershipRole(c.env.DB, invite.tenant_id, invite.role_code)
-    : "staff";
-  const existing = await first<any>(c.env.DB, "SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ?", [
-    invite.tenant_id,
-    user.id,
-  ]);
-  if (existing) {
-    await run(c.env.DB, "UPDATE memberships SET role = ?, status = 'active' WHERE id = ?", [membershipRole, existing.id]);
-  } else {
-    await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [
-      newId("mem"),
-      invite.tenant_id,
-      user.id,
-      membershipRole,
-      "active",
-    ]);
-  }
+  const joined = await joinSchool({
+    env: c.env,
+    tenantId: invite.tenant_id,
+    userId: user.id,
+    actorUserId: user.id,
+    role: await roleMembershipRole(c.env.DB, invite.tenant_id, roleCode),
+    reason: "invitation accepted",
+  });
+  if (!joined.ok) return c.json({ error: "your access to this school was ended; please contact the school", code: joined.code }, 403);
+  const membershipRole = joined.role;
   if (invite.staff_id) {
-    await run(c.env.DB, "UPDATE staff SET user_id = ?, status = 'active', onboarding_status = 'active' WHERE tenant_id = ? AND id = ?", [
-      user.id,
-      invite.tenant_id,
-      invite.staff_id,
-    ]);
+    // Never takes over a staff record that already belongs to somebody else.
+    await run(
+      c.env.DB,
+      `UPDATE staff SET user_id = ?, status = 'active', onboarding_status = 'active'
+        WHERE tenant_id = ? AND id = ? AND (user_id IS NULL OR user_id = ?)`,
+      [user.id, invite.tenant_id, invite.staff_id, user.id],
+    );
   }
-  await run(c.env.DB, "UPDATE staff_invitations SET status = 'accepted', accepted_at = ? WHERE id = ?", [
-    new Date().toISOString(),
-    invite.id,
-  ]);
   await recordLegalAcceptance(c.env.DB, {
     userId: user.id,
     tenantId: invite.tenant_id,
@@ -901,6 +937,41 @@ app.post("/invitation/accept", async (c) => {
 });
 
 /**
+ * Finishes a parent's own account: their name and their acceptance of the legal
+ * documents. It gives access to nothing. A school decides about each child.
+ */
+app.post("/account/register", async (c) => {
+  const user = c.get("user")!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({ fullName: z.string().trim().min(2).max(120), humanToken: z.string().max(2048).optional(), website: z.string().max(300).optional() })
+    .safeParse(body);
+  if (!parsed.success) return c.json({ error: "please enter your full name" }, 400);
+  const legal = validateLegalAcceptance(body, USER_REQUIRED_DOCS);
+  if (!legal.ok) return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
+  if (!(await emailIsConfirmed(c.env.DB, user.id))) {
+    return c.json({ error: "Please confirm your email address first: sign in with an email code.", code: "email_not_confirmed" }, 403);
+  }
+  const bot = await refuseBots(c, parsed.data.humanToken); if (bot) return bot;
+  // Generous, because a school may help many parents from one connection.
+  const ipHash = await hashIdentifier(otpSecret(c.env), "ip", clientIp(c.req.raw));
+  const fromHere = await rateLimit(c.env.DB, `signup:account:ip:${ipHash}`, 150, 24 * 60 * 60 * 1000);
+  if (!fromHere.allowed) return retryAfter(c, fromHere.retryAfterSeconds, "too many attempts");
+
+  await run(c.env.DB, "UPDATE platform_users SET full_name = ? WHERE id = ?", [parsed.data.fullName, user.id]);
+  if ((await pendingLegalDocs(c.env.DB, user.id, null)).length) {
+    await recordLegalAcceptance(c.env.DB, {
+      userId: user.id, tenantId: null, documents: legal.accepted, method: "account_registration", sessionId: c.get("sessionId") || null,
+    });
+    await audit(c.env, { actorUserId: user.id, action: "account.registered", targetType: "platform_user", targetId: user.id });
+  }
+  if (fromHere.count > 40) await flagSignup(c.env.DB, user.id, null, "many_from_one_address", `${fromHere.count} accounts in one day`);
+  if (isThrowaway(user.email)) await flagSignup(c.env.DB, user.id, null, "throwaway_email");
+  if (parsed.data.website) await flagSignup(c.env.DB, user.id, null, "hidden_field_filled");
+  return c.json({ user: { id: user.id, email: user.email, name: parsed.data.fullName } }, 201);
+});
+
+/**
  * Creates a school for the already verified account. Verification alone never
  * creates a tenant or role; this explicit step does, matching the existing
  * self-service registration semantics.
@@ -917,6 +988,11 @@ app.post("/school/register", async (c) => {
       // Catalogue role of the founding member. Only leadership roles may create
       // a school; every other role joins an existing school by invitation.
       roleCode: z.string().min(2).max(64).optional(),
+      // Set after the person saw the warning about a similar school.
+      notDuplicate: z.boolean().optional(),
+      humanToken: z.string().max(2048).optional(),
+      // Hidden in the form. People leave it empty; simple bots fill it in.
+      website: z.string().max(300).optional(),
     })
     .safeParse(registerBody);
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
@@ -949,40 +1025,39 @@ app.post("/school/register", async (c) => {
   );
   if (owns) return c.json({ error: "this account already administers a school" }, 409);
 
-  const base = normalizeSlug(schoolName);
-  if (isReserved(base)) return c.json({ error: "school name reserved" }, 400);
-  const slug = await uniqueSlugDb(c.env.DB, base);
+  if (isReserved(normalizeSlug(schoolName))) return c.json({ error: "school name reserved" }, 400);
+  if (!(await emailIsConfirmed(c.env.DB, user.id))) {
+    return c.json({ error: "Please confirm your email address first: sign in with an email code.", code: "email_not_confirmed" }, 403);
+  }
+  const tries = await rateLimit(c.env.DB, `signup:school:user:${user.id}`, 20, 60 * 60 * 1000);
+  if (!tries.allowed) return retryAfter(c, tries.retryAfterSeconds, "too many attempts");
 
-  const tenantId = newId("ten");
-  await run(c.env.DB, "INSERT INTO tenants (id, slug, name, status) VALUES (?,?,?,?)", [tenantId, slug, schoolName, "trial"]);
-  await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [
-    newId("mem"),
-    tenantId,
-    user.id,
-    roleRow.membership_role,
-    "active",
-  ]);
+  // A warning, not a refusal: many schools share a name.
+  const similar = await similarSchools(c.env.DB, schoolName);
+  if (similar.length && !parsed.data.notDuplicate) {
+    return c.json({
+      error: "A school with a very similar name is already registered.",
+      code: "similar_school",
+      // Schools that are not public are not named.
+      schools: similar.filter((s) => s.isPublic).map(({ name, slug }) => ({ name, slug })),
+    }, 409);
+  }
+  const bot = await refuseBots(c, parsed.data.humanToken); if (bot) return bot;
+  const ipHash = await hashIdentifier(otpSecret(c.env), "ip", clientIp(c.req.raw));
+  const fromHere = await rateLimit(c.env.DB, `signup:school:ip:${ipHash}`, 20, 24 * 60 * 60 * 1000);
+  if (!fromHere.allowed) return retryAfter(c, fromHere.retryAfterSeconds, "too many attempts");
 
-  // The founding member is also recorded as staff so onboarding, role-scope and
-  // permission checks treat them like any other catalogued role holder.
-  const staffId = newId("stf");
-  await run(
-    c.env.DB,
-    `INSERT INTO staff (id, tenant_id, full_name, role, email, category_code, status, onboarding_status, onboarding_pct)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
-    [staffId, tenantId, user.fullName || user.email, roleCode, user.email, roleRow.category_code || "administration", "active", "active", 100],
-  );
-  await run(
-    c.env.DB,
-    "INSERT INTO staff_role_assignments (id, tenant_id, staff_id, role_code, scope_type, assigned_by) VALUES (?,?,?,?,?,?)",
-    [newId("sra"), tenantId, staffId, roleCode, "tenant", user.id],
-  );
-  await run(c.env.DB, "INSERT INTO subscriptions (id, tenant_id, plan_id, status) VALUES (?,?,?,?)", [
-    newId("sub"),
-    tenantId,
-    "plan_starter",
-    "trial",
-  ]);
+  const school = await createSchool(c.env, user, {
+    name: schoolName,
+    role: { code: roleCode, membershipRole: roleRow.membership_role, category: roleRow.category_code },
+  });
+  if (!school) return c.json({ error: "this account already administers a school" }, 409);
+  const { tenantId, slug } = school;
+
+  if (similar.length) await flagSignup(c.env.DB, user.id, tenantId, "similar_school", similar.map((s) => s.slug).join(", "));
+  if (fromHere.count > 3) await flagSignup(c.env.DB, user.id, tenantId, "many_from_one_address", `${fromHere.count} schools in one day`);
+  if (isThrowaway(user.email)) await flagSignup(c.env.DB, user.id, tenantId, "throwaway_email");
+  if (parsed.data.website) await flagSignup(c.env.DB, user.id, tenantId, "hidden_field_filled");
 
   // Provision the school's departmental identities under the central domain.
   // Provisioning is idempotent, so a retry from Communications is always safe.
@@ -1037,72 +1112,14 @@ app.post("/school/register", async (c) => {
   );
 });
 
-const acceptInvitationSchema = z.object({
-  token: z.string().min(16),
-  password: z.string().min(8),
-  fullName: z.string().min(2).max(120).optional(),
-});
-
-// Public: invitation acceptance. The raw token is only ever known to the invitee.
-app.post("/accept-invitation", async (c) => {
-  const legacyInviteBody = await c.req.json().catch(() => null);
-  const parsed = acceptInvitationSchema.safeParse(legacyInviteBody);
-  if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
-  const legal = validateLegalAcceptance(legacyInviteBody, USER_REQUIRED_DOCS);
-  if (!legal.ok) {
-    return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
-  }
-  const { token, password, fullName } = parsed.data;
-  const tokenHash = await hashToken(token);
-  const invite = await first<any>(c.env.DB, "SELECT * FROM staff_invitations WHERE token_hash = ?", [tokenHash]);
-  if (!invite) return c.json({ error: "invalid invitation" }, 404);
-  if (invite.status !== "pending") return c.json({ error: "invitation is no longer valid" }, 409);
-  if (new Date(invite.expires_at).getTime() < Date.now()) {
-    await run(c.env.DB, "UPDATE staff_invitations SET status='expired' WHERE id=?", [invite.id]);
-    return c.json({ error: "invitation has expired" }, 410);
-  }
-  const tenant = await first<any>(c.env.DB, "SELECT id, slug, name FROM tenants WHERE id = ?", [invite.tenant_id]);
-  if (!tenant) return c.json({ error: "school not found" }, 404);
-
-  let user = await first<any>(c.env.DB, "SELECT id, email, full_name, is_platform_admin FROM platform_users WHERE email = ?", [invite.email.toLowerCase()]);
-  if (!user) {
-    const userId = newId("usr");
-    await run(c.env.DB, "INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin, email_verified_at) VALUES (?,?,?,?,0,?)",
-      [userId, invite.email.toLowerCase(), await hashPassword(password), fullName || invite.email.split("@")[0], new Date().toISOString()]);
-    user = { id: userId, email: invite.email.toLowerCase(), full_name: fullName || invite.email.split("@")[0] };
-  } else {
-    const ok = await verifyPassword(password, (await first<any>(c.env.DB, "SELECT password_hash FROM platform_users WHERE id = ?", [user.id]))?.password_hash || "");
-    if (!ok) return c.json({ error: "an account with this email already exists; sign in with its password" }, 409);
-  }
-
-  const membershipRole = invite.role_code
-    ? await roleMembershipRole(c.env.DB, invite.tenant_id, invite.role_code)
-    : "staff";
-  const membership = await first<any>(c.env.DB, "SELECT id FROM memberships WHERE tenant_id=? AND user_id=?", [invite.tenant_id, user.id]);
-  if (membership) await run(c.env.DB, "UPDATE memberships SET role=?, status='active' WHERE id=?", [membershipRole, membership.id]);
-  else await run(c.env.DB, "INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?,?)", [newId("mem"), invite.tenant_id, user.id, membershipRole, "active"]);
-
-  if (invite.staff_id) {
-    await run(c.env.DB, "UPDATE staff SET user_id=?, status='active', onboarding_status='active' WHERE tenant_id=? AND id=?", [user.id, invite.tenant_id, invite.staff_id]);
-  }
-  await run(c.env.DB, "UPDATE staff_invitations SET status='accepted', accepted_at=? WHERE id=?", [new Date().toISOString(), invite.id]);
-  await recordLegalAcceptance(c.env.DB, {
-    userId: user.id,
-    tenantId: invite.tenant_id,
-    documents: legal.accepted,
-    method: "staff_onboarding",
-    consentReference: invite.id,
-    metadata: { legacy: true },
-  });
-  await run(c.env.DB, "INSERT INTO audit_logs (id, tenant_id, actor_user_id, action, target_type, target_id) VALUES (?,?,?,?,?,?)",
-    [newId("aud"), invite.tenant_id, user.id, "staff.invitation_accepted", "staff_invitation", invite.id]);
-
-  const jwt = await signToken(c.env, {
-    sub: user.id, email: user.email, name: user.full_name,
-    platformAdmin: false, tenantId: tenant.slug,
-  }, "7d");
-  return c.json({ token: jwt, user: { id: user.id, email: user.email, name: user.full_name }, tenant }, 200);
-});
+/**
+ * Retired. It created an account and a session from the link alone, so anybody
+ * holding the link could act as the invited person. The invited person now
+ * proves the address with an email code and uses /invitation/accept.
+ */
+app.post("/accept-invitation", (c) =>
+  c.json({ error: "Sign in with a code sent to your email to accept this invitation.", code: "email_code_required" }, 410),
+);
 
 app.get("/me", async (c) => {
   const user = c.get("user");

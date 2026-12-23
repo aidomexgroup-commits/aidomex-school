@@ -1,26 +1,24 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
-import { all, first, run, newId } from "../lib/db";
+import { first, run, newId } from "../lib/db";
+import { clientIp, hashIdentifier, rateLimit } from "../lib/otp";
+import { refuseBots } from "../lib/bot-check";
 
-// Turnstile verification helper (skipped when no secret is configured)
-async function verifyTurnstile(token: string | undefined, secret: string | undefined, ip: string): Promise<boolean> {
-  if (!secret) return true; // Skip if not configured
-  if (!token) return false;
-  try {
-    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret, response: token, remoteip: ip }),
-    });
-    const data = await res.json() as { success?: boolean };
-    return !!data.success;
-  } catch {
-    return false;
-  }
-}
 import { z } from "zod";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+// These routes work without an account, so they are limited per visitor address.
+app.use("*", async (c, next) => {
+  const write = c.req.method !== "GET";
+  const ip = await hashIdentifier(c.env.JWT_SECRET, "ip", clientIp(c.req.raw));
+  const limit = await rateLimit(c.env.DB, `admissions:${write ? "write" : "read"}:ip:${ip}`, write ? 20 : 120, 60 * 60 * 1000);
+  if (!limit.allowed) {
+    c.header("Retry-After", String(limit.retryAfterSeconds));
+    return c.json({ error: "too many attempts", retryAfter: limit.retryAfterSeconds }, 429);
+  }
+  await next();
+});
 
 // Public application creation — open to anyone for schools that are publicly
 // listed and have admissions open.
@@ -87,13 +85,12 @@ app.post("/", async (c) => {
     "SELECT id FROM applicants WHERE tenant_id=? AND first_name=? AND last_name=? AND (date_of_birth IS ? OR date_of_birth = ?) AND (intake_id IS ? OR intake_id = ?)",
     [tenantId, d.firstName, d.lastName, d.dateOfBirth || null, d.dateOfBirth || null, intakeId, intakeId]);
   if (existing) {
-    return c.json({ error: "duplicate application detected", existingId: existing.id }, 409);
+    // The application id opens the application, so it is never given to somebody
+    // who only knows a child's name.
+    return c.json({ error: "duplicate application detected" }, 409);
   }
 
-  // Turnstile verification
-  if (!await verifyTurnstile(d.turnstileToken || undefined, c.env.TURNSTILE_SECRET || undefined, c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "unknown")) {
-    return c.json({ error: "Turnstile verification failed" }, 401);
-  }
+  const bot = await refuseBots(c, d.turnstileToken); if (bot) return bot;
 
   const id = newId("app");
   await run(c.env.DB, `INSERT INTO applicants (id, tenant_id, first_name, last_name, date_of_birth, gender, applying_for_class, guardian_name, guardian_phone, guardian_email, notes, intake_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,

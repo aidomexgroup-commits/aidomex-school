@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import { first, run } from "./db";
+import { run } from "./db";
 import { signToken } from "./auth";
 import { hashIdentifier } from "./otp";
 
@@ -58,17 +58,6 @@ export async function createSession(
   );
 
   return { sid, token, expiresAt };
-}
-
-/** A session is only valid while it exists, is unexpired and has not been revoked. */
-export async function isSessionActive(env: Env, sid: string): Promise<boolean> {
-  const row = await first<any>(
-    env.DB,
-    `SELECT id FROM auth_sessions
-      WHERE id = ? AND revoked_at IS NULL AND expires_at > ?`,
-    [sid, new Date().toISOString()],
-  );
-  return !!row;
 }
 
 export async function revokeSession(env: Env, sid: string): Promise<void> {

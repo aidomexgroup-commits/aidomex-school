@@ -35,7 +35,8 @@ export async function registerSchool(label = "school"): Promise<TestSession> {
   });
   if (res.status !== 202) throw new Error(`registration failed: ${res.status} ${await res.text()}`);
 
-  const row = await (env as any).DB.prepare(
+  // The school is created after the reply, so the reply time tells nothing.
+  const find = () => (env as any).DB.prepare(
     `SELECT u.id, u.email, u.full_name, u.is_platform_admin, t.slug
        FROM platform_users u
        JOIN memberships m ON m.user_id = u.id
@@ -45,6 +46,8 @@ export async function registerSchool(label = "school"): Promise<TestSession> {
   )
     .bind(email.toLowerCase())
     .first();
+  let row = await find();
+  for (let i = 0; !row && i < 100; i++) { await new Promise((r) => setTimeout(r, 100)); row = await find(); }
   if (!row) throw new Error("registration did not provision a school");
 
   const session = await createSession(env as any, {
@@ -55,4 +58,16 @@ export async function registerSchool(label = "school"): Promise<TestSession> {
   }, { tenantSlug: row.slug });
 
   return { token: session.token, slug: row.slug, email };
+}
+
+/**
+ * The API no longer shows an invitation token: it goes only to the invited
+ * address. Tests that play the invited person set a token they know.
+ */
+export async function useKnownInvitationToken(invitationId: string): Promise<string> {
+  const token = `known-${crypto.randomUUID()}-${crypto.randomUUID()}`;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  await env.DB.prepare("UPDATE staff_invitations SET token_hash = ? WHERE id = ?").bind(hash, invitationId).run();
+  return token;
 }

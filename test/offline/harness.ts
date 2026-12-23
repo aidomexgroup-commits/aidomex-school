@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { afterAll } from "vitest";
 import { app } from "../../src/index";
 import { createSession } from "../../src/lib/session";
 import { hashPassword } from "../../src/lib/auth";
@@ -43,7 +44,7 @@ export function createD1Shim(file = ":memory:") {
   db.exec("PRAGMA foreign_keys = ON;");
   return {
     prepare(sql: string) { return makeStmt(db, sql); },
-    async batch(statements: Stmt[]) { for (const s of statements) await s.run(); return []; },
+    async batch(statements: Stmt[]) { const out = []; for (const s of statements) out.push(await s.run()); return out; },
     async exec(sql: string) { db.exec(sql); return { count: 1, duration: 0 }; },
     _raw: db,
   };
@@ -55,9 +56,31 @@ export function applyMigrations(db: any) {
   for (const file of files) db.exec(fs.readFileSync(path.join(dir, file), "utf8"));
 }
 
+// Migrating takes seconds, so it happens once per test file. Every environment
+// still gets its own separate copy of the empty, migrated database.
+let template: { dir: string; file: string; copies: number } | null = null;
+function migratedDatabase(): string {
+  if (!template) {
+    const dir = tempDir("bs-template-");
+    template = { dir, file: path.join(dir, "template.db"), copies: 0 };
+    const db = new DatabaseSync(":memory:");
+    applyMigrations(db);
+    db.exec(`VACUUM INTO '${template.file.replace(/'/g, "''")}'`);
+    db.close();
+  }
+  const copy = path.join(template.dir, `env-${++template.copies}.db`);
+  fs.copyFileSync(template.file, copy);
+  return copy;
+}
+
+afterAll(() => {
+  if (template) fs.rmSync(template.dir, { recursive: true, force: true });
+  template = null;
+});
+
 export async function createTestEnv() {
-  const d1 = createD1Shim(":memory:");
-  applyMigrations(d1._raw);
+  const d1 = createD1Shim(migratedDatabase());
+  d1._raw.exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY;");
   let emailId = 0;
   const files = new Map<string, { bytes: Uint8Array; opts?: any }>();
   const env: any = {
@@ -91,6 +114,13 @@ export async function createTestEnv() {
   return { env, d1 };
 }
 
+// Hashing is slow on purpose. Tests reuse the hash of the few passwords they use.
+const hashes = new Map<string, Promise<string>>();
+function testHash(password: string): Promise<string> {
+  if (!hashes.has(password)) hashes.set(password, hashPassword(password));
+  return hashes.get(password)!;
+}
+
 let fetchCall = 0;
 export function baseUrl() { return "http://offline.test"; }
 
@@ -119,7 +149,7 @@ export async function provisionSchool(env: any, opts: { name: string; slug: stri
   const ts = new Date().toISOString();
   await env.DB.prepare("INSERT INTO tenants (id, slug, name, status) VALUES (?,?,?,?)").bind(tenantId, opts.slug, opts.name, "active").run();
   await env.DB.prepare("INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)")
-    .bind(userId, opts.email.toLowerCase(), await hashPassword(password), "Admin " + opts.name).run();
+    .bind(userId, opts.email.toLowerCase(), await testHash(password), "Admin " + opts.name).run();
   await env.DB.prepare("INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?, 'active')")
     .bind(newId("mem"), tenantId, userId, "owner").run();
   await env.DB.prepare("INSERT INTO subscriptions (id, tenant_id, plan_id, status, started_at, expires_at, version, updated_at, billing) VALUES (?,?,?,?,?,?,1,?, 'termly')")
@@ -131,7 +161,7 @@ export async function provisionSchool(env: any, opts: { name: string; slug: stri
 export async function addTeacher(env: any, school: { tenantId: string; slug: string }, email: string, role = "teacher") {
   const userId = newId("usr");
   await env.DB.prepare("INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin) VALUES (?,?,?,?,0)")
-    .bind(userId, email.toLowerCase(), await hashPassword("Staff12345!"), "Staff Member").run();
+    .bind(userId, email.toLowerCase(), await testHash("Staff12345!"), "Staff Member").run();
   await env.DB.prepare("INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?, 'active')")
     .bind(newId("mem"), school.tenantId, userId, role).run();
   const session = await createSession(env, { id: userId, email: email.toLowerCase(), fullName: "Staff Member", isPlatformAdmin: false }, { tenantSlug: school.slug });

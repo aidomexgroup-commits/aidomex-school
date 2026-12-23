@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, setToken, setTenantSlug } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -11,11 +10,10 @@ export default function AcceptInvitation() {
   const nav = useNavigate();
   const { requestEmailCode, verifyEmailCode, applyInvitation } = useAuth();
   const token = params.get("token") || "";
-  const [mode, setMode] = useState<"password" | "code">("password");
-  const [form, setForm] = useState({ fullName: "", password: "" });
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"email" | "code">("email");
+  const [verified, setVerified] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -27,21 +25,6 @@ export default function AcceptInvitation() {
       ...(agreed.terms ? [{ id: "terms", version: "1.0" }] : []),
       ...(agreed.privacy ? [{ id: "privacy", version: "1.0" }] : []),
     ],
-  };
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(""); setLoading(true);
-    try {
-      const d = await api("/auth/accept-invitation", {
-        method: "POST",
-        body: JSON.stringify({ token, password: form.password, fullName: form.fullName || undefined, legalAcceptance }),
-      });
-      setToken(d.token);
-      setTenantSlug(d.tenant.slug);
-      nav("/workforce");
-    } catch (err: any) { setError(err.message); }
-    finally { setLoading(false); }
   };
 
   const sendCode = async (e: React.FormEvent) => {
@@ -59,9 +42,10 @@ export default function AcceptInvitation() {
     e.preventDefault();
     setError(""); setLoading(true);
     try {
-      await verifyEmailCode(email, code.trim());
+      // The code works once; a retry after another problem must not ask for it again.
+      if (!verified) { await verifyEmailCode(email, code.trim()); setVerified(true); }
       await applyInvitation(token, legalAcceptance);
-      nav("/workforce");
+      nav("/home");
     } catch (err: any) { setError(err.message); }
     finally { setLoading(false); }
   };
@@ -87,13 +71,6 @@ export default function AcceptInvitation() {
           )}
           {!token ? (
             <p className="text-sm text-red-600">This link is missing its invitation token.</p>
-          ) : mode === "password" ? (
-            <form onSubmit={submit} className="space-y-4">
-              <Input placeholder="Your full name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
-              <Input type="password" placeholder="Choose a password (min 8)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
-              {error && <p className="text-sm text-red-600">{error}</p>}
-              <Button className="w-full" disabled={loading || !allAgreed}>{loading ? "Joining…" : allAgreed ? "Join school" : "Accept legal documents to continue"}</Button>
-            </form>
           ) : step === "email" ? (
             <form onSubmit={sendCode} className="space-y-4">
               <p className="text-sm text-text-muted">Use the email address this invitation was sent to. We will email you a one-time code.</p>
@@ -115,25 +92,12 @@ export default function AcceptInvitation() {
               />
               {error && <p className="text-sm text-red-600">{error}</p>}
               <Button className="w-full" disabled={loading || code.length !== 6 || !allAgreed}>{loading ? "Joining…" : "Verify and join"}</Button>
-              <button type="button" className="text-sm text-text-muted hover:underline" onClick={() => { setStep("email"); setCode(""); setError(""); setNotice(""); }}>
+              <button type="button" className="text-sm text-text-muted hover:underline" onClick={() => { setStep("email"); setVerified(false); setCode(""); setError(""); setNotice(""); }}>
                 Change email
               </button>
             </form>
           )}
 
-          {token && (
-            <div className="mt-5 border-t border-border/60 pt-4 text-center text-sm text-text-muted">
-              {mode === "password" ? (
-                <button type="button" className="text-brand font-medium hover:underline" onClick={() => { setMode("code"); setError(""); }}>
-                  Join with an email code instead
-                </button>
-              ) : (
-                <button type="button" className="text-brand font-medium hover:underline" onClick={() => { setMode("password"); setError(""); }}>
-                  Set a password instead
-                </button>
-              )}
-            </div>
-          )}
         </Card>
       </div>
     </div>

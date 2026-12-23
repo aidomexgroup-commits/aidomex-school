@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { requireAuth, requireRole } from "../middleware/auth";
+import { audit } from "../lib/audit";
 import { randomToken, hashToken } from "../lib/workforce";
 import {
   LEGAL_DOCUMENTS,
@@ -76,7 +77,7 @@ app.get("/acceptances", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const tenant = c.get("tenant");
   const membership = c.get("membership");
-  if (!user.isPlatformAdmin) {
+  if (!user.isPlatformAdmin || tenant) {
     const r = requireRole("owner", "admin")(c);
     if (r) return r;
     if (!membership || !tenant) return c.json({ error: "forbidden" }, 403);
@@ -155,6 +156,7 @@ app.post("/consents/request", async (c) => {
       now,
     ],
   );
+  await audit(c.env, { tenantId: tenant.tenantId, actorUserId: user.id, action: "guardian_consent.requested", targetType: "guardian_consent", targetId: id });
   return c.json(
     {
       id,
@@ -200,6 +202,9 @@ app.get("/consents/:token", async (c) => {
     [tokenHash],
   );
   if (!row) return c.json({ error: "consent request not found" }, 404);
+  if (row.status === "pending" && row.expires_at && Date.parse(row.expires_at) < Date.now()) {
+    return c.json({ error: "consent request has expired" }, 410);
+  }
   const doc = LEGAL_BY_ID[row.document_id];
   return c.json({ consent: row, document: doc ? { id: doc.id, title: doc.title, version: doc.version } : null });
 });

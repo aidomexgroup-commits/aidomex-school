@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, apiAllowed } from "../lib/api";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -38,8 +38,8 @@ export default function Academics() {
   const load = async () => {
     try {
       const [al, tt, sc, ls, cl, su, st] = await Promise.all([
-        api("/academic/allocations"), api("/academic/timetable"), api("/academic/schemes"),
-        api("/academic/lessons"), api("/school/classes"), api("/school/subjects"), api("/school/staff"),
+        apiAllowed("/academic/allocations"), apiAllowed("/academic/timetable"), apiAllowed("/academic/schemes"),
+        apiAllowed("/academic/lessons"), apiAllowed("/school/classes"), apiAllowed("/school/subjects"), apiAllowed("/school/staff"),
       ]);
       setAllocations(al.allocations || []);
       setTimetable(tt.timetable || []);

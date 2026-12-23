@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { can } from "../lib/access";
 import { audit } from "../lib/audit";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -98,12 +99,19 @@ app.post("/webhook/:provider", async (c) => {
   return c.json({ ok: true });
 });
 
-// Authenticated routes
-app.use("/intents*", async (c, next) => {
+// Everything except the signed provider webhook above needs a signed-in user and
+// a school. Listing paths one by one is how /receipts was once left public.
+const signedIn = async (c: any, next: any) => {
   const r = requireAuth(c); if (r) return r;
   const t = requireTenant(c); if (t) return t;
   await next();
-});
+};
+for (const path of ["/intents", "/intents/*", "/receipts", "/config"]) app.use(path, signedIn);
+
+async function isOwnInvoice(c: any, invoiceId: string | null): Promise<boolean> {
+  const row = await first<any>(c.env.DB, "SELECT student_id FROM invoices WHERE tenant_id=? AND id=?", [c.get("tenant")!.tenantId, invoiceId || ""]);
+  return !!row && c.get("access")!.linkedStudentIds.includes(row.student_id);
+}
 
 const intentSchema = z.object({
   invoiceId: z.string(),
@@ -114,11 +122,13 @@ const intentSchema = z.object({
 
 app.post("/intents", async (c) => {
   const t = c.get("tenant")!;
-  const r = requireRole("owner","admin","bursar","parent")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   const parsed = intentSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "invalid input" }, 400);
   const d = parsed.data;
+  // The central check has confirmed the invoice belongs to this school. A parent
+  // may only pay for an approved child.
+  if (!can(c.get("access"), "invoices.write") && !(await isOwnInvoice(c, d.invoiceId))) return c.json({ error: "forbidden" }, 403);
   const id = newId("pi");
   const idem = crypto.randomUUID();
   await run(c.env.DB, "INSERT INTO payment_intents (id, tenant_id, invoice_id, amount, currency, channel, idempotency_key) VALUES (?,?,?,?,?,?,?)",
@@ -131,14 +141,16 @@ app.post("/intents", async (c) => {
 
 app.get("/intents/:id", async (c) => {
   const t = c.get("tenant")!;
-  const row = await first(c.env.DB, "SELECT * FROM payment_intents WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  const row = await first<any>(c.env.DB, "SELECT * FROM payment_intents WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
   if (!row) return c.json({ error: "not found" }, 404);
+  if (!can(c.get("access"), "fees.read") && !(await isOwnInvoice(c, row.invoice_id))) return c.json({ error: "not found" }, 404);
   const receipt = await first(c.env.DB, "SELECT * FROM receipts WHERE tenant_id=? AND payment_intent_id=?", [t.tenantId, c.req.param("id")]);
   return c.json({ intent: row, receipt });
 });
 
 app.get("/receipts", async (c) => {
   const t = c.get("tenant")!;
+  const r = requireRole("owner","admin","bursar")(c); if (r) return r;
   const rows = await all(c.env.DB, "SELECT r.*, pi.channel FROM receipts r JOIN payment_intents pi ON pi.id=r.payment_intent_id WHERE r.tenant_id=? ORDER BY r.issued_at DESC LIMIT 100", [t.tenantId]);
   return c.json({ receipts: rows });
 });

@@ -86,8 +86,13 @@ app.post("/:id/enrol", async (c) => {
   if (!applicant) return c.json({ error: "not found" }, 404);
   if (applicant.status !== "accepted") return c.json({ error: "applicant not accepted" }, 400);
   const id = newId("stu");
+  // The class was typed on a public form, so it may be a name, or an id from
+  // anywhere. Use it only when it is a class of this school.
+  const cls = applicant.applying_for_class
+    ? await first<any>(c.env.DB, "SELECT id FROM classes WHERE tenant_id=? AND (id=? OR lower(name)=lower(?)) LIMIT 1", [t.tenantId, applicant.applying_for_class, applicant.applying_for_class])
+    : null;
   await run(c.env.DB, "INSERT INTO students (id, tenant_id, first_name, last_name, date_of_birth, gender, class_id) VALUES (?,?,?,?,?,?,?)",
-    [id, t.tenantId, applicant.first_name, applicant.last_name, applicant.date_of_birth, applicant.gender, applicant.applying_for_class || null]);
+    [id, t.tenantId, applicant.first_name, applicant.last_name, applicant.date_of_birth, applicant.gender, cls?.id || null]);
   // link guardian if present
   if (applicant.guardian_name) {
     await run(c.env.DB, "INSERT INTO guardians (id, tenant_id, student_id, full_name, phone, email) VALUES (?,?,?,?,?,?)",

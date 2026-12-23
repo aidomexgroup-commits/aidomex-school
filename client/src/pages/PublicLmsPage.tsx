@@ -60,9 +60,13 @@ export default function PublicLmsPage() {
   return (
     <div className="min-h-screen bg-[var(--color-ivory)]">
       <header className="bg-white shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+        <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2">
           <Link to="/" className="text-xl font-bold text-brand">Big Schools</Link>
-          <Link to={`/schools/${school.slug}`} className="text-sm text-gray-600 hover:text-gray-900">School profile</Link>
+          <nav aria-label="School links" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <Link to={`/schools/${school.slug}`} className="text-gray-600 hover:text-gray-900">School profile</Link>
+            <Link to={`/schools/${school.slug}/request-access`} className="text-gray-600 hover:text-gray-900">Request parent access</Link>
+            <Link to={`/schools/${school.slug}/login`} className="font-semibold text-brand hover:underline">Sign in</Link>
+          </nav>
         </div>
       </header>
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { SELF } from "cloudflare:test";
-import { registerSchool, type TestSession } from "./support";
+import { env, SELF } from "cloudflare:test";
+import { createSession } from "../../src/lib/session";
+import { registerSchool, useKnownInvitationToken, type TestSession } from "./support";
 
 type Session = TestSession;
 
@@ -192,12 +193,19 @@ describe("workforce & institutional onboarding", () => {
     const invite = await req(a, "/workforce/invitations", "POST", { email, roleCode: "teacher", staffId: staff.json.id });
     expect(invite.status).toBe(201);
 
-    const accepted = await SELF.fetch("http://localhost/api/auth/accept-invitation", {
+    expect(invite.json.token).toBeUndefined();
+
+    // The invited person signs in with an email code first; the session is
+    // opened here with the helper the Worker uses after checking that code.
+    const userId = `usr_${crypto.randomUUID()}`;
+    await (env as any).DB.prepare("INSERT INTO platform_users (id, email, password_hash, full_name) VALUES (?,?,'','Scoped Teacher')").bind(userId, email).run();
+    const session = await createSession(env as any, { id: userId, email, fullName: "Scoped Teacher", isPlatformAdmin: false }, { tenantSlug: null });
+
+    const accepted = await SELF.fetch("http://localhost/api/auth/invitation/accept", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
       body: JSON.stringify({
-        token: invite.json.token,
-        password: "Teacher123!",
+        token: await useKnownInvitationToken(invite.json.id),
         legalAcceptance: {
           accepted: true,
           documents: [

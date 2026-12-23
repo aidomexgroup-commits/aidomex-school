@@ -18,14 +18,20 @@ npx wrangler dev --port 8787
 cd client && npm run dev
 ```
 
-## Super admin (dev)
-Email: admin@aidomex.com
-Password: ChangeMe123!
+## Command center (platform staff)
+`/command` is for Aidomex platform staff only. Create the first owner once, from a terminal:
+`node scripts/platform-owner.mjs --email you@example.com` (add `--target staging` or `--target production`).
+The old seeded administrator has no special access and its published password no longer works.
+
+## Registration
+- `/register` (school) and `/register/parent` confirm the email with a code and open at once. Staff join by invitation.
+- A school's public page stays hidden until a moderator approves it in `/command/listings`. Unusual sign-ups appear in `/command/signups`; they are never blocked automatically.
+- Bot check: set the variable `TURNSTILE_SITE_KEY` and the secret `TURNSTILE_SECRET` (Cloudflare Turnstile). Without both it is off and only rate limits apply.
 
 ## Key endpoints
 - POST /api/auth/register-school
 - POST /api/auth/login
-- POST /api/auth/accept-invitation
+- POST /api/auth/invitation/accept (signed in with the invited email)
 - GET  /api/auth/me
 - /api/onboarding/* (14-section school setup, save/resume, submit, activate)
 - /api/workforce/* (role catalogue, staff onboarding, documents, approvals, invitations, hierarchy, dashboard)
@@ -38,7 +44,7 @@ UI: `/onboarding` (school setup wizard), `/workforce` (people, roles, approvals)
 - /api/attendance/* (mark, bulk)
 - /api/fees/* (schedules, invoices)
 - /api/payments/* (intents, receipts, config, webhook/:provider)
-- /api/platform/* (tenants, plans, stats) — platform admin only
+- /api/command/*, /api/platform/* — platform staff with an open command center session
 
 ## Payment webhook
 POST /api/payments/webhook/:provider?tenant=<slug>

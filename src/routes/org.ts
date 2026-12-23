@@ -85,6 +85,8 @@ app.post("/staff/:staffId/appointments", async (c) => {
   const t = c.get("tenant")!;
   const r = await requirePermission("staff.write")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
+  if (!(await first(c.env.DB, "SELECT id FROM staff WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("staffId")]))) return c.json({ error: "not found" }, 404);
+  if (!body?.positionId) return c.json({ error: "positionId required" }, 400);
   const id = newId("appt");
   await run(c.env.DB, "INSERT INTO staff_appointments (id, tenant_id, staff_id, position_id, is_primary, start_date, end_date, status) VALUES (?,?,?,?,?,?,?,?)",
     [id, t.tenantId, c.req.param("staffId"), body?.positionId, body?.isPrimary ? 1 : 0, body?.startDate || null, body?.endDate || null, body?.status || "active"]);
@@ -194,8 +196,9 @@ app.get("/students/:id/medical", async (c) => {
 });
 app.post("/students/:id/medical", async (c) => {
   const t = c.get("tenant")!;
-  const r = await requirePermission("health.read", "students.sensitive")(c); if (r) return r;
+  const r = await requirePermission("health.write", "students.sensitive")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
+  if (!(await first(c.env.DB, "SELECT id FROM students WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]))) return c.json({ error: "not found" }, 404);
   const id = newId("med");
   const user = c.get("user")!;
   await run(c.env.DB, "INSERT INTO student_medical_records (id, tenant_id, student_id, condition, notes, recorded_by) VALUES (?,?,?,?,?,?)",

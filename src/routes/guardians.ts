@@ -49,7 +49,9 @@ app.post("/", async (c) => {
 app.delete("/:id", async (c) => {
   const t = c.get("tenant")!;
   const r = requireRole("owner","admin")(c); if (r) return r;
-  await run(c.env.DB, "DELETE FROM guardians WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  const res = await run(c.env.DB, "DELETE FROM guardians WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  if (!res.meta?.changes) return c.json({ error: "not found" }, 404);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "guardian.deleted", targetType: "guardian", targetId: c.req.param("id") });
   return c.json({ ok: true });
 });
 

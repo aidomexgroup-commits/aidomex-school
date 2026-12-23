@@ -14,6 +14,7 @@ describe("public tenant access and legal acceptance", () => {
     const school = await provisionSchool(env, { name: "Public School", slug: "public-school", email: "admin@public.test" });
     const auth = { Authorization: `Bearer ${school.token}`, "X-Tenant-Slug": school.slug, "Content-Type": "application/json" };
 
+    await env.DB.prepare("UPDATE tenants SET listing_review = 'approved' WHERE id = ?").bind(school.tenantId).run();
     const listing = await workerFetch(env, `${baseUrl()}/api/school/public-listing`, {
       method: "PUT",
       headers: auth,

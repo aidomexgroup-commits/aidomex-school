@@ -4,6 +4,7 @@ import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { classScope, studentScopeSql } from "../lib/access";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -168,6 +169,8 @@ app.get("/evidence", async (c) => {
   let sql = "SELECT * FROM learner_competency_evidence WHERE tenant_id=?";
   const params: any[] = [t.tenantId];
   if (studentId) { sql += " AND student_id=?"; params.push(studentId); }
+  const limit = studentScopeSql(classScope(c.get("access"), "grading.read"), t.tenantId, "student_id");
+  sql += limit.sql; params.push(...limit.params);
   sql += " ORDER BY recorded_at DESC LIMIT 200";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ evidence: rows });
@@ -177,6 +180,7 @@ app.post("/evidence", async (c) => {
   const t = c.get("tenant")!;
   const rr = requireRole("owner","admin","teacher")(c); if (rr) return rr;
   const body = await c.req.json().catch(() => null);
+  if (!body?.studentId) return c.json({ error: "studentId required" }, 400);
   const id = newId("lce");
   const user = c.get("user")!;
   await run(c.env.DB, "INSERT INTO learner_competency_evidence (id, tenant_id, student_id, outcome_id, evidence_type, description, rating, assessor_user_id) VALUES (?,?,?,?,?,?,?,?)",

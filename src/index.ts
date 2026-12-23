@@ -2,10 +2,12 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
+import { accessControl } from "./middleware/access-control";
 import { sendDepartmentEmail, sendInvitationEmail, sendWelcomeEmail } from "./lib/email";
 import { all, first } from "./lib/db";
 import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
+import accessRoutes from "./routes/access";
 import authRoutes from "./routes/auth";
 import schoolRoutes from "./routes/schools";
 import studentRoutes from "./routes/students";
@@ -13,6 +15,8 @@ import guardianRoutes from "./routes/guardians";
 import attendanceRoutes from "./routes/attendance";
 import feeRoutes from "./routes/fees";
 import paymentRoutes from "./routes/payments";
+import commandRoutes from "./routes/command";
+import { loadPlatform } from "./lib/platform";
 import platformRoutes from "./routes/platform";
 import admissionRoutes from "./routes/admissions";
 import curriculumRoutes from "./routes/curriculum";
@@ -51,11 +55,14 @@ app.use("*", async (c, next) => {
 
 app.use("*", tenantMiddleware);
 app.use("*", authMiddleware);
+// Must stay before every route: it refuses whatever lib/access-policy.ts does not allow.
+app.use("/api/*", accessControl);
 
 // health
 app.get("/api/health", (c) => c.json({ ok: true, env: c.env.ENVIRONMENT }));
 
 // routes
+app.route("/api/access", accessRoutes);
 app.route("/api/auth", authRoutes);
 app.route("/api/school", schoolRoutes);
 app.route("/api/students", studentRoutes);
@@ -64,6 +71,7 @@ app.route("/api/attendance", attendanceRoutes);
 app.route("/api/fees", feeRoutes);
 app.route("/api/payments", paymentRoutes);
 app.route("/api/platform", platformRoutes);
+app.route("/api/command", commandRoutes);
 app.route("/api/admissions", admissionRoutes);
 app.route("/api/curriculum", curriculumRoutes);
 app.route("/api/portal", portalRoutes);
@@ -172,6 +180,28 @@ async function injectInstitutionHead(html: string, env: Env, slug: string, origi
     .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, "")
     .replace("</head>", `${headTags}\n  </head>`);
 }
+
+/**
+ * Pages of the command center. wrangler.jsonc sends these addresses here before
+ * the static files. Without an open session only the sign-in page is served.
+ */
+const COMMAND_CSP = [
+  "default-src 'self'", "script-src 'self' https://challenges.cloudflare.com", "frame-src https://challenges.cloudflare.com", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob:", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
+app.on("GET", ["/command", "/command/*"], async (c) => {
+  const url = new URL(c.req.url);
+  const signIn = /^\/command\/sign-in\/?$/.test(url.pathname);
+  const allowed = signIn || !!(await loadPlatform(c));
+  const page = allowed ? await (c.env as any).ASSETS?.fetch(new Request(url.origin + "/", c.req.raw)) : null;
+  const res = !allowed
+    ? c.redirect(`/command/sign-in?next=${encodeURIComponent(url.pathname)}`, 302)
+    : page ? new Response(page.body, page) : c.text("Frontend not built.", 200);
+  res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  res.headers.set("Cache-Control", "private, no-store");
+  res.headers.set("Content-Security-Policy", COMMAND_CSP);
+  return res;
+});
 
 // static assets fallback
 app.get("*", async (c) => {

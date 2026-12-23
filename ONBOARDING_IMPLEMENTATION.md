@@ -2,7 +2,7 @@
 
 Implementation date: 2026-12-08
 Migration: `migrations/0016_workforce_onboarding.sql`
-API: `/api/onboarding/*`, `/api/workforce/*`, `POST /api/auth/accept-invitation`
+API: `/api/onboarding/*`, `/api/workforce/*`, `POST /api/auth/invitation/accept`
 UI: `/onboarding`, `/workforce`, `/accept-invitation`
 
 ## 1. Architecture
@@ -101,9 +101,9 @@ and, if the person has a linked user, activates or creates their membership. The
 membership role follows the first active system role mapping.
 
 Invitations are hashed (SHA-256) before storage, expire after 7 days, and are single-use.
-`POST /api/auth/accept-invitation` creates/links the user, membership and staff record, then
-issues a normal JWT. Raw tokens are returned once to the inviter and queued to
-`NOTIFICATIONS` for delivery.
+`POST /api/auth/invitation/accept` (signed in with the invited email) creates/links the user, membership and staff record, then
+issues a normal JWT. Raw tokens are never shown to the inviter; they are queued to
+`NOTIFICATIONS` and emailed to the invited address only.
 
 ## 7. Institutional wizard
 

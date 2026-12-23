@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { friendlyError, signInPath } from "../lib/nextPath";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
 
 export default function ForgotPassword() {
+  const [params] = useSearchParams();
+  const school = params.get("school") || undefined;
   const [email, setEmail] = useState("");
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
@@ -16,10 +19,10 @@ export default function ForgotPassword() {
     setErr("");
     setLoading(true);
     try {
-      await api("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+      await api("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email, tenantSlug: school }) });
       setSent(true);
     } catch (e: any) {
-      setErr(e.message || "We could not process that request. Please try again.");
+      setErr(friendlyError(e));
     } finally {
       setLoading(false);
     }
@@ -40,7 +43,7 @@ export default function ForgotPassword() {
               <p className="text-sm text-text">
                 If an account exists for this email address, password reset instructions will be sent.
               </p>
-              <Link to="/login" className="block text-center text-brand font-medium hover:underline">
+              <Link to={signInPath(school)} className="block text-center text-brand font-medium hover:underline">
                 Back to sign in
               </Link>
             </div>
@@ -59,7 +62,7 @@ export default function ForgotPassword() {
                 {loading ? "Sending…" : "Send reset link"}
               </Button>
               <div className="text-center text-sm text-text-muted">
-                <Link to="/login" className="text-brand font-medium hover:underline">
+                <Link to={signInPath(school)} className="text-brand font-medium hover:underline">
                   Back to sign in
                 </Link>
               </div>

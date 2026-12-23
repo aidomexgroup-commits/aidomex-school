@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId, now } from "../lib/db";
 import { audit } from "../lib/audit";
+import { can, classScope, inClassScope, loadAccess, type Access, type ClassScope } from "../lib/access";
+import { schoolIsClosed } from "../middleware/auth";
 import { signedSnapshot, buildSnapshot, updateSubscription } from "../lib/entitlements";
 import {
   PLATFORM, SYNC_PUSH_ENTITIES, ENTITY_MODULES, validateEntityPayload, decideConflict, makeReceiptNo, countryProfile,
@@ -10,7 +12,7 @@ import {
 type SyncCtx = {
   tenantId: string;
   userId: string;
-  role: string;
+  access: Access;
   deviceId: string | null;
   deviceKey?: string;
 };
@@ -48,6 +50,9 @@ function sameEntityPayload(entityType: string, a: any, b: any): boolean {
   return true;
 }
 
+/** Families have no offline workspace. */
+const OFFLINE_USERS = ["students.read", "attendance.mark", "fees.read"];
+
 // ---------- Authentication: device token or the normal user session ----------
 
 async function resolveSyncContext(c: any): Promise<SyncCtx | null> {
@@ -58,26 +63,29 @@ async function resolveSyncContext(c: any): Promise<SyncCtx | null> {
     const hash = await sha256Hex(token);
     const device = await first<any>(c.env.DB, "SELECT * FROM sync_devices WHERE id = ? AND token_hash = ?", [deviceId, hash]);
     if (!device || device.status !== "active" || device.revoked_at) return null;
-    const user = await first<any>(c.env.DB, "SELECT id, is_platform_admin FROM platform_users WHERE id = ?", [device.user_id]);
-    if (!user) return null;
-    const membership = await first<any>(c.env.DB, "SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'", [device.tenant_id, device.user_id]);
-    if (!membership && !user.is_platform_admin) return null;
+    // The same conditions as a browser session, checked again on every call.
+    const member = await first<any>(
+      c.env.DB,
+      `SELECT m.role, t.status AS school_status FROM memberships m
+         JOIN platform_users u ON u.id = m.user_id JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.tenant_id = ? AND m.user_id = ? AND m.status = 'active' AND u.status = 'active'`,
+      [device.tenant_id, device.user_id],
+    );
+    if (!member || schoolIsClosed(member.school_status)) return null;
+    const access = await loadAccess(c.env.DB, device.tenant_id, device.user_id, member.role);
+    if (!can(access, ...OFFLINE_USERS)) return null;
     await run(c.env.DB, "UPDATE sync_devices SET last_seen_at = ? WHERE id = ?", [now(), device.id]);
     return {
       tenantId: device.tenant_id,
       userId: device.user_id,
-      role: membership?.role || "platform_admin",
+      access,
       deviceId: device.id,
       deviceKey: device.device_key,
     };
   }
-  const user = c.get("user");
-  const tenant = c.get("tenant");
-  const membership = c.get("membership");
-  if (user && tenant && (membership || user.isPlatformAdmin)) {
-    return { tenantId: tenant.tenantId, userId: user.id, role: membership?.role || "platform_admin", deviceId: null };
-  }
-  return null;
+  const access: Access | null = c.get("access");
+  if (!access || !can(access, ...OFFLINE_USERS)) return null;
+  return { tenantId: access.tenantId, userId: access.userId, access, deviceId: null };
 }
 
 app.use("*", async (c, next) => {
@@ -85,11 +93,37 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-function roleAllowsEntity(role: string, entityType: string): boolean {
-  if (["owner", "admin", "platform_admin"].includes(role)) return true;
-  if (["teacher", "staff"].includes(role)) return ["student", "attendance", "assessment"].includes(entityType);
-  if (role === "bursar") return ["payment", "student"].includes(entityType);
-  return false;
+/** Permissions needed to read and to write each record type offline: the same as online. */
+const ENTITY_PERMISSIONS: Record<string, { read: string[]; write: string[] }> = {
+  student: { read: ["students.read"], write: ["students.write", "students.class.write"] },
+  attendance: { read: ["attendance.read"], write: ["attendance.mark"] },
+  assessment: { read: ["grading.read"], write: ["assessment.enter"] },
+  payment: { read: ["fees.read"], write: ["invoices.write"] },
+  fee_item: { read: ["fees.read"], write: [] },
+};
+
+/** Which records of a type this person may receive: none, all, or those of some students. */
+async function readableStudents(env: Env, access: Access, entityType: string): Promise<"none" | "all" | Set<string>> {
+  const needed = ENTITY_PERMISSIONS[entityType]?.read;
+  if (!needed || !can(access, ...needed)) return "none";
+  const scope = classScope(access, ...needed);
+  if (scope === "all") return "all";
+  const rows = await all<any>(env.DB, "SELECT id FROM students WHERE tenant_id = ? AND class_id IN (SELECT value FROM json_each(?))", [access.tenantId, JSON.stringify(scope)]);
+  return new Set(rows.map((r) => r.id));
+}
+
+function mayReceive(allowed: "none" | "all" | Set<string>, studentId: string | null | undefined): boolean {
+  return allowed === "all" || (allowed !== "none" && !!studentId && allowed.has(studentId));
+}
+
+/** Keeps the events or conflicts this person may see. */
+async function filterReadable<T extends { entity_type: string; entity_id: string }>(env: Env, access: Access, rows: T[], studentOf: (row: T) => string | null | undefined): Promise<T[]> {
+  const allowed: Record<string, "none" | "all" | Set<string>> = {};
+  for (const type of new Set(rows.map((r) => r.entity_type))) {
+    // A subscription notice names no person and every device needs it.
+    allowed[type] = type === "subscription" ? "all" : await readableStudents(env, access, type);
+  }
+  return rows.filter((r) => mayReceive(allowed[r.entity_type], r.entity_type === "student" ? r.entity_id : studentOf(r)));
 }
 
 // ---------- Entity mapping onto existing domain tables ----------
@@ -121,7 +155,7 @@ async function readStudent(env: Env, tenantId: string, id: string) {
   };
 }
 
-async function writeStudent(env: Env, tenantId: string, id: string, payload: any, version: number, deviceId: string | null) {
+async function writeStudent(env: Env, tenantId: string, id: string, payload: any, version: number, deviceId: string | null, mayEditGuardian: boolean) {
   const ts = now();
   let classId: string | null = null;
   if (payload.className) {
@@ -148,9 +182,11 @@ async function writeStudent(env: Env, tenantId: string, id: string, payload: any
       [id, tenantId, payload.admissionNo || null, payload.firstName, payload.lastName, payload.gender || null, payload.dateOfBirth || null, classId, payload.status || "active", version, ts, deviceId, ts],
     );
   }
-  if (payload.guardian !== undefined) {
-    const g = await first<any>(env.DB, "SELECT id FROM guardians WHERE tenant_id = ? AND student_id = ? ORDER BY rowid LIMIT 1", [tenantId, id]);
-    if (g) {
+  if (payload.guardian !== undefined && mayEditGuardian) {
+    const g = await first<any>(env.DB, "SELECT id, user_id FROM guardians WHERE tenant_id = ? AND student_id = ? ORDER BY rowid LIMIT 1", [tenantId, id]);
+    if (g?.user_id) {
+      // Linked to an account: the name belongs to that person now.
+    } else if (g) {
       await run(env.DB, "UPDATE guardians SET full_name = ? WHERE id = ?", [payload.guardian || "", g.id]);
     } else if (payload.guardian) {
       await run(env.DB, "INSERT INTO guardians (id, tenant_id, student_id, full_name, relationship) VALUES (?,?,?,?,?)", [newId("grd"), tenantId, id, String(payload.guardian).slice(0, 160), "guardian"]);
@@ -290,6 +326,29 @@ async function writeAssessment(env: Env, tenantId: string, id: string, payload: 
   return readAssessment(env, tenantId, id);
 }
 
+const LOCKED_RESULT = "('approved','published','corrected')";
+
+/** True when the result, its assessment, or the assessment it would move to is already approved. */
+async function resultIsLocked(env: Env, tenantId: string, id: string, payload: any): Promise<boolean> {
+  const own = await first(
+    env.DB,
+    `SELECT r.id FROM assessment_results r JOIN assessments a ON a.id = r.assessment_id
+      WHERE r.id = ? AND r.tenant_id = ? AND (r.status IN ${LOCKED_RESULT} OR a.status IN ${LOCKED_RESULT})`,
+    [id, tenantId],
+  );
+  if (own) return true;
+  const target = await first(
+    env.DB,
+    `SELECT a.id FROM assessments a JOIN subjects s ON s.id = a.subject_id
+       JOIN academic_years y ON y.id = a.academic_year_id JOIN terms t ON t.id = a.term_id
+       LEFT JOIN assessment_results r ON r.assessment_id = a.id AND r.student_id = ?
+      WHERE a.tenant_id = ? AND a.title = ? AND lower(s.name) = lower(?) AND y.name = ? AND lower(t.name) = lower(?)
+        AND (a.status IN ${LOCKED_RESULT} OR r.status IN ${LOCKED_RESULT}) LIMIT 1`,
+    [payload.studentId, tenantId, payload.title || payload.subject, payload.subject, payload.academicYear || String(new Date().getUTCFullYear()), payload.term || "Term 1"],
+  );
+  return !!target;
+}
+
 async function readPayment(env: Env, tenantId: string, id: string) {
   const row = await first<any>(env.DB, "SELECT * FROM offline_payment_records WHERE id = ? AND tenant_id = ?", [id, tenantId]);
   if (!row) return null;
@@ -331,7 +390,7 @@ const READERS: Record<string, (env: Env, tenantId: string, id: string) => Promis
 
 async function writeEntity(c: any, entityType: string, entityId: string, payload: any, version: number, sync: SyncCtx) {
   const env: Env = c.env;
-  if (entityType === "student") return writeStudent(env, sync.tenantId, entityId, payload, version, sync.deviceId);
+  if (entityType === "student") return writeStudent(env, sync.tenantId, entityId, payload, version, sync.deviceId, can(sync.access, "guardians.write"));
   if (entityType === "attendance") return writeAttendance(env, sync.tenantId, entityId, payload, version, sync.deviceId, sync.userId);
   if (entityType === "assessment") return writeAssessment(env, sync.tenantId, entityId, payload, version, sync.deviceId, sync.userId);
   if (entityType === "payment") {
@@ -415,7 +474,8 @@ async function applyIncomingEvent(c: any, sync: SyncCtx, ev: PushEvent): Promise
   if (ev.operation && ev.operation !== "upsert") {
     return finalize({ eventId, status: "rejected", entityType, entityId, error: "Only upsert events are supported.", code: "UNSUPPORTED_OPERATION" });
   }
-  if (!roleAllowsEntity(sync.role, entityType)) {
+  const writeScope: ClassScope = classScope(sync.access, ...ENTITY_PERMISSIONS[entityType].write);
+  if (!can(sync.access, ...ENTITY_PERMISSIONS[entityType].write)) {
     return finalize({ eventId, status: "rejected", entityType, entityId, error: "Your role cannot change this record offline.", code: "FORBIDDEN" });
   }
   const check = validateEntityPayload(entityType, ev.payload, { operation: "upsert" });
@@ -429,6 +489,25 @@ async function applyIncomingEvent(c: any, sync: SyncCtx, ev: PushEvent): Promise
   const requiredModule = ENTITY_MODULES[entityType];
   if (requiredModule && !(snap?.modules || []).includes(requiredModule)) {
     return finalize({ eventId, status: "rejected", entityType, entityId, error: `Your subscription (${snap?.planName || "current plan"}) does not include this module.`, code: "ENTITLEMENT_REQUIRED" });
+  }
+
+  // Somebody limited to classes may only touch learners of those classes, and
+  // may not create a class or move a learner out of their reach by naming one.
+  if (writeScope !== "all") {
+    const refuse = () => finalize({ eventId, status: "rejected", entityType, entityId, error: "This learner is not in one of your classes.", code: "FORBIDDEN" });
+    const studentIds = new Set<string>([entityType === "student" ? entityId : String(localPayload.studentId)]);
+    if (entityType !== "student") {
+      const before = await READERS[entityType](env, sync.tenantId, entityId);
+      if (before?.payload?.studentId) studentIds.add(before.payload.studentId);
+    }
+    for (const id of studentIds) {
+      const row = await first<any>(env.DB, "SELECT class_id FROM students WHERE id = ? AND tenant_id = ?", [id, sync.tenantId]);
+      if (row && !inClassScope(writeScope, row.class_id)) return refuse();
+    }
+    if (entityType === "student" || localPayload.className) {
+      const cls = await first<any>(env.DB, "SELECT id FROM classes WHERE tenant_id = ? AND lower(name) = lower(?) LIMIT 1", [sync.tenantId, localPayload.className || ""]);
+      if (!inClassScope(writeScope, cls?.id)) return refuse();
+    }
   }
 
   if (entityType === "student") {
@@ -453,6 +532,10 @@ async function applyIncomingEvent(c: any, sync: SyncCtx, ev: PushEvent): Promise
   if (entityType === "attendance" || entityType === "assessment" || entityType === "payment") {
     const stu = await first<any>(env.DB, "SELECT id FROM students WHERE id = ? AND tenant_id = ?", [localPayload.studentId, sync.tenantId]);
     if (!stu) return finalize({ eventId, status: "rejected", entityType, entityId, error: "The student does not exist in this school.", code: "UNKNOWN_STUDENT" });
+  }
+
+  if (entityType === "assessment" && (await resultIsLocked(env, sync.tenantId, entityId, localPayload))) {
+    return finalize({ eventId, status: "rejected", entityType, entityId, error: "This result is approved. Ask the school to correct it.", code: "RESULT_LOCKED" });
   }
 
   const reader = READERS[entityType];
@@ -555,7 +638,12 @@ async function applyIncomingEvent(c: any, sync: SyncCtx, ev: PushEvent): Promise
 
 // ---------- Snapshot helpers (bootstrap) ----------
 
-async function tenantDataset(env: Env, tenantId: string) {
+async function tenantDataset(env: Env, access: Access) {
+  const tenantId = access.tenantId;
+  const [mayStudents, mayAttendance, mayResults, mayPayments] = await Promise.all(
+    ["student", "attendance", "assessment", "payment"].map((type) => readableStudents(env, access, type)),
+  );
+  const classReach = classScope(access, "academics.read");
   const [students, classes, subjects, staff, attendance, assessmentRows, payments, feeRows] = await Promise.all([
     all<any>(
       env.DB,
@@ -582,26 +670,26 @@ async function tenantDataset(env: Env, tenantId: string) {
     all<any>(env.DB, "SELECT fs.*, c.name AS class_name FROM fee_schedules fs LEFT JOIN classes c ON c.id = fs.class_id WHERE fs.tenant_id = ? ORDER BY fs.name", [tenantId]),
   ]);
   return {
-    students: students.map((s) => ({
+    students: students.filter((s) => mayReceive(mayStudents, s.id)).map((s) => ({
       id: s.id, version: s.version || 1, updatedAt: s.updated_at || s.created_at,
       payload: { admissionNo: s.admission_no || "", firstName: s.first_name, lastName: s.last_name, gender: s.gender || "", dateOfBirth: s.date_of_birth || "", className: s.class_name || "", guardian: s.guardian || "", status: s.status || "active" },
     })),
-    classes: classes.map((r) => ({ id: r.id, name: r.name })),
+    classes: classes.filter((r) => inClassScope(classReach, r.id)).map((r) => ({ id: r.id, name: r.name })),
     subjects: subjects.map((r) => ({ id: r.id, name: r.name, code: r.code || "" })),
-    staff: staff.map((r) => ({ id: r.id, fullName: r.full_name, role: r.role || "", department: r.department || "" })),
-    attendance: attendance.map((a) => ({
+    staff: (can(access, "staff.read") ? staff : []).map((r) => ({ id: r.id, fullName: r.full_name, role: r.role || "", department: r.department || "" })),
+    attendance: attendance.filter((a) => mayReceive(mayAttendance, a.student_id)).map((a) => ({
       id: a.id, version: a.version || 1, updatedAt: a.updated_at || a.created_at,
       payload: { studentId: a.student_id, className: a.class_name || "", date: a.date, status: a.status },
     })),
-    assessments: assessmentRows.map((r) => ({
+    assessments: assessmentRows.filter((r) => mayReceive(mayResults, r.student_id)).map((r) => ({
       id: r.id, version: r.version || 1, updatedAt: r.updated_at || r.recorded_at,
       payload: { studentId: r.student_id, subject: r.subject_name || "", academicYear: r.year_name || "", term: r.term_name || "", title: r.title || "", score: r.raw_mark, maxScore: r.max_marks, grade: r.grade || "" },
     })),
-    payments: payments.map((r) => ({
+    payments: payments.filter((r) => mayReceive(mayPayments, r.student_id)).map((r) => ({
       id: r.id, version: r.version || 1, updatedAt: r.updated_at || r.created_at,
       payload: { studentId: r.student_id, amount: r.amount, currency: r.currency, method: r.method, reference: r.reference || "", status: r.status, receiptNo: r.receipt_no || "" },
     })),
-    feeItems: feeRows.map((r) => ({
+    feeItems: (can(access, "fees.read") ? feeRows : []).map((r) => ({
       id: r.id, version: 1, updatedAt: r.created_at,
       payload: { className: r.class_name || "", name: r.name, amount: r.amount, currency: r.currency || "UGX", term: "", academicYear: "" },
     })),
@@ -637,11 +725,8 @@ app.get("/entitlements", async (c) => {
 app.put("/subscription", async (c) => {
   const user = c.get("user");
   const tenant = c.get("tenant");
-  const membership = c.get("membership");
   if (!user || !tenant) return c.json({ error: "unauthorized" }, 401);
-  if (!membership || !["owner", "admin"].includes(membership.role)) {
-    if (!user.isPlatformAdmin) return c.json({ error: "Only a school owner or administrator can change the subscription." }, 403);
-  }
+  if (!can(c.get("access"), "tenant.write")) return c.json({ error: "Only a school owner or administrator can change the subscription." }, 403);
   const body = await c.req.json().catch(() => null);
   if (!body || typeof body !== "object") return c.json({ error: "invalid input" }, 400);
   const result: any = await updateSubscription(c.env, tenant, body, user.id);
@@ -653,8 +738,8 @@ app.put("/subscription", async (c) => {
 app.post("/devices", async (c) => {
   const user = c.get("user");
   const tenant = c.get("tenant");
-  const membership = c.get("membership");
-  if (!user || !tenant || (!membership && !user.isPlatformAdmin)) return c.json({ error: "unauthorized" }, 401);
+  if (!user || !tenant) return c.json({ error: "unauthorized" }, 401);
+  if (!can(c.get("access"), ...OFFLINE_USERS)) return c.json({ error: "forbidden" }, 403);
   const body = await c.req.json().catch(() => null);
   const deviceKey = String(body?.deviceKey || "").trim();
   const name = String(body?.name || "").trim().slice(0, 120);
@@ -687,9 +772,8 @@ app.post("/devices", async (c) => {
 app.get("/devices", async (c) => {
   const user = c.get("user");
   const tenant = c.get("tenant");
-  const membership = c.get("membership");
   if (!user || !tenant) return c.json({ error: "unauthorized" }, 401);
-  if (!(membership && ["owner", "admin"].includes(membership.role)) && !user.isPlatformAdmin) return c.json({ error: "forbidden" }, 403);
+  if (!can(c.get("access"), "tenant.write")) return c.json({ error: "forbidden" }, 403);
   const rows = await all<any>(c.env.DB, "SELECT id, user_id, name, platform, app_version, device_key, status, registered_at, last_seen_at, revoked_at FROM sync_devices WHERE tenant_id = ? ORDER BY registered_at DESC", [tenant.tenantId]);
   return c.json({ devices: rows.map((r) => ({ id: r.id, userId: r.user_id, name: r.name, platform: r.platform, appVersion: r.app_version, deviceKey: r.device_key, status: r.status, registeredAt: r.registered_at, lastSeenAt: r.last_seen_at, revokedAt: r.revoked_at })) });
 });
@@ -697,9 +781,8 @@ app.get("/devices", async (c) => {
 app.post("/devices/:id/revoke", async (c) => {
   const user = c.get("user");
   const tenant = c.get("tenant");
-  const membership = c.get("membership");
   if (!user || !tenant) return c.json({ error: "unauthorized" }, 401);
-  if (!(membership && ["owner", "admin"].includes(membership.role)) && !user.isPlatformAdmin) return c.json({ error: "forbidden" }, 403);
+  if (!can(c.get("access"), "tenant.write")) return c.json({ error: "forbidden" }, 403);
   const device = await first<any>(c.env.DB, "SELECT * FROM sync_devices WHERE id = ? AND tenant_id = ?", [c.req.param("id"), tenant.tenantId]);
   if (!device) return c.json({ error: "not found" }, 404);
   await run(c.env.DB, "UPDATE sync_devices SET status = 'revoked', revoked_at = ? WHERE id = ?", [now(), device.id]);
@@ -713,7 +796,7 @@ app.get("/bootstrap", async (c) => {
   const tenant = await first<any>(c.env.DB, "SELECT id, slug, name, branding_json, status FROM tenants WHERE id = ?", [sync.tenantId]);
   if (!tenant) return c.json({ error: "tenant not found" }, 404);
   const cursorRow = await first<any>(c.env.DB, "SELECT COALESCE(MAX(cursor), 0) AS c FROM sync_events WHERE tenant_id = ?", [sync.tenantId]);
-  const dataset = await tenantDataset(c.env, sync.tenantId);
+  const dataset = await tenantDataset(c.env, sync.access);
   const snapshot = await signedSnapshot(c.env, { tenantId: tenant.id, slug: tenant.slug, name: tenant.name });
   const uganda = countryProfile("UG");
   return c.json({
@@ -742,7 +825,7 @@ app.get("/changes", async (c) => {
   return c.json({
     cursor,
     hasMore,
-    events: page.map((r) => ({
+    events: (await filterReadable(c.env, sync.access, page, (r) => parseJson(r.payload)?.studentId)).map((r) => ({
       cursor: r.cursor, entityType: r.entity_type, entityId: r.entity_id, operation: r.operation,
       version: r.version, payload: parseJson(r.payload) || {}, deviceId: r.device_id, eventId: r.event_id, createdAt: r.created_at,
     })),
@@ -768,8 +851,9 @@ app.get("/conflicts", async (c) => {
   const rows = status
     ? await all<any>(c.env.DB, "SELECT * FROM sync_conflicts WHERE tenant_id = ? AND status = ? ORDER BY created_at DESC LIMIT 200", [sync.tenantId, status])
     : await all<any>(c.env.DB, "SELECT * FROM sync_conflicts WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200", [sync.tenantId]);
+  const visible = await filterReadable(c.env, sync.access, rows, (r) => parseJson(r.server_payload)?.studentId || parseJson(r.local_payload)?.studentId);
   return c.json({
-    conflicts: rows.map((r) => ({
+    conflicts: visible.map((r) => ({
       id: r.id, entityType: r.entity_type, entityId: r.entity_id, eventId: r.event_id, deviceId: r.device_id,
       status: r.status, fields: parseJson(r.fields) || [], reason: r.reason,
       localPayload: parseJson(r.local_payload), serverPayload: parseJson(r.server_payload), basePayload: parseJson(r.base_payload),
@@ -781,9 +865,8 @@ app.get("/conflicts", async (c) => {
 app.post("/conflicts/:id/resolve", async (c) => {
   const user = c.get("user");
   const tenant = c.get("tenant");
-  const membership = c.get("membership");
   if (!user || !tenant) return c.json({ error: "unauthorized" }, 401);
-  if (!(membership && ["owner", "admin"].includes(membership.role)) && !user.isPlatformAdmin) return c.json({ error: "Only a school administrator can resolve conflicts." }, 403);
+  if (!can(c.get("access"), "tenant.write")) return c.json({ error: "Only a school administrator can resolve conflicts." }, 403);
   const conflict = await first<any>(c.env.DB, "SELECT * FROM sync_conflicts WHERE id = ? AND tenant_id = ?", [c.req.param("id"), tenant.tenantId]);
   if (!conflict) return c.json({ error: "not found" }, 404);
   if (conflict.status !== "open") return c.json({ error: "This conflict is already resolved." }, 409);
@@ -792,7 +875,7 @@ app.post("/conflicts/:id/resolve", async (c) => {
   if (!["keep_local", "keep_server", "merged"].includes(resolution)) {
     return c.json({ error: "resolution must be keep_local, keep_server or merged." }, 400);
   }
-  const sync: SyncCtx = { tenantId: tenant.tenantId, userId: user.id, role: membership?.role || "platform_admin", deviceId: null };
+  const sync: SyncCtx = { tenantId: tenant.tenantId, userId: user.id, access: c.get("access")!, deviceId: null };
   const ts = now();
   let resolvedPayload: any = parseJson(conflict.server_payload);
   const entityType = conflict.entity_type;
@@ -804,6 +887,9 @@ app.post("/conflicts/:id/resolve", async (c) => {
     if (!check.ok) return c.json({ error: check.error }, 400);
     const current = await READERS[entityType](c.env, tenant.tenantId, entityId);
     const version = current ? current.version + 1 : 1;
+    if (entityType === "assessment" && (await resultIsLocked(c.env, tenant.tenantId, entityId, check.value))) {
+      return c.json({ error: "This result is approved. Use the correction process instead.", code: "RESULT_LOCKED" }, 409);
+    }
     if (entityType === "payment") return c.json({ error: "Provisional payments cannot be edited. Reconcile or reverse the payment instead." }, 409);
     try {
       const written = await writeEntity(c, entityType, entityId, check.value, version, sync);
@@ -828,9 +914,8 @@ app.post("/conflicts/:id/resolve", async (c) => {
 app.post("/payments/:id/reconcile", async (c) => {
   const user = c.get("user");
   const tenant = c.get("tenant");
-  const membership = c.get("membership");
   if (!user || !tenant) return c.json({ error: "unauthorized" }, 401);
-  if (!(membership && ["owner", "admin", "bursar"].includes(membership.role)) && !user.isPlatformAdmin) return c.json({ error: "forbidden" }, 403);
+  if (!can(c.get("access"), "invoices.write")) return c.json({ error: "forbidden" }, 403);
   const payment = await first<any>(c.env.DB, "SELECT * FROM offline_payment_records WHERE id = ? AND tenant_id = ?", [c.req.param("id"), tenant.tenantId]);
   if (!payment) return c.json({ error: "not found" }, 404);
   const body = await c.req.json().catch(() => null);
@@ -841,7 +926,7 @@ app.post("/payments/:id/reconcile", async (c) => {
   const ts = now();
   await run(c.env.DB, "UPDATE offline_payment_records SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND tenant_id = ?", [status, ts, payment.id, tenant.tenantId]);
   const written = await readPayment(c.env, tenant.tenantId, payment.id);
-  const sync: SyncCtx = { tenantId: tenant.tenantId, userId: user.id, role: membership?.role || "platform_admin", deviceId: null };
+  const sync: SyncCtx = { tenantId: tenant.tenantId, userId: user.id, access: c.get("access")!, deviceId: null };
   await saveEvent(c.env, tenant.tenantId, "payment", payment.id, written?.version || 1, { ...written?.payload, status, receiptNo: payment.receipt_no || "" }, sync, null);
   await audit(c.env, { tenantId: tenant.tenantId, actorUserId: user.id, action: "sync.payment_reconciled", targetType: "payment", targetId: payment.id, metadata: { action, status, amount: payment.amount } });
   return c.json({ ok: true, payment: written });

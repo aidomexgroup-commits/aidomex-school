@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, apiAllowed } from "../lib/api";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -27,8 +27,8 @@ export default function Finance() {
   const load = async () => {
     try {
       const [r, s, e, l, p, st] = await Promise.all([
-        api("/finance/refunds"), api("/finance/suppliers"), api("/finance/expenditures"),
-        api("/finance/leave"), api("/finance/payroll"), api("/school/staff"),
+        apiAllowed("/finance/refunds"), apiAllowed("/finance/suppliers"), apiAllowed("/finance/expenditures"),
+        apiAllowed("/finance/leave"), apiAllowed("/finance/payroll"), apiAllowed("/school/staff"),
       ]);
       setRefunds(r.refunds||[]); setSuppliers(s.suppliers||[]); setExpenditures(e.expenditures||[]);
       setLeave(l.leave||[]); setPayroll(p.runs||[]); setStaff(st.staff||[]);

@@ -1,114 +1,86 @@
 import type { Context } from "hono";
-import type { Env, AppVariables, AuthUser, Membership } from "../types";
+import type { Env, AppVariables } from "../types";
 import { verifyToken } from "../lib/auth";
-import { isSessionActive } from "../lib/session";
 import { first } from "../lib/db";
-import { effectiveRoleCodes, hasAnyPermission } from "../lib/permissions";
+import { can, loadAccess } from "../lib/access";
+import { loadPlatform } from "../lib/platform";
 
-export async function hasPermission(db: D1Database, role: string, permission: string): Promise<boolean> {
-  const row = await first(db, "SELECT 1 as ok FROM role_permissions WHERE role=? AND permission=?", [role, permission]);
-  return !!row;
+type Ctx = Context<{ Bindings: Env; Variables: AppVariables }>;
+
+/** Schools in these states are closed to their members until reopened. */
+const CLOSED_SCHOOL = new Set(["suspended", "cancelled"]);
+export function schoolIsClosed(status: string | null | undefined): boolean {
+  return CLOSED_SCHOOL.has(String(status || ""));
 }
 
-export function requirePermission(...perms: string[]) {
-  return async (c: Context<{ Bindings: Env; Variables: AppVariables }>) => {
-    const user = c.get("user");
-    const membership = c.get("membership");
-    const tenant = c.get("tenant");
-    if (!user) return c.json({ error: "unauthorized" }, 401);
-    if (user.isPlatformAdmin && !tenant) return null;
-    if (!membership) return c.json({ error: "forbidden" }, 403);
-    const roles = await effectiveRoleCodes(c.env.DB, membership.tenantId, user.id, membership.role);
-    for (const p of perms) {
-      if (await hasAnyPermission(c.env.DB, membership.tenantId, roles, p)) return null;
-    }
-    if (user.isPlatformAdmin) return null;
-    return c.json({ error: "forbidden" }, 403);
-  };
-}
+/**
+ * Works out who is calling. It never refuses a request: `accessControl` does
+ * that, from one list of rules. Everything except the user id comes from the
+ * database, so a disabled account, an ended session, a role change or a
+ * suspension takes effect at the next request.
+ */
+export async function authMiddleware(c: Ctx, next: any) {
+  c.set("user", null);
+  c.set("membership", null);
+  c.set("access", null);
+  c.set("sessionId", null);
+  c.set("platform", null);
 
-export async function authMiddleware(c: Context<{ Bindings: Env; Variables: AppVariables }>, next: any) {
   const auth = c.req.header("authorization");
-  if (!auth || !auth.startsWith("Bearer ")) {
-    c.set("user", null);
-    c.set("membership", null);
-    c.set("sessionId", null);
-    await next();
-    return;
-  }
-  const token = auth.slice(7);
-  const payload = await verifyToken(c.env, token);
-  if (!payload) {
-    c.set("user", null);
-    c.set("membership", null);
-    c.set("sessionId", null);
-    await next();
-    return;
-  }
+  const payload = auth?.startsWith("Bearer ") ? await verifyToken(c.env, auth.slice(7)) : null;
+  // A token without a session id cannot be revoked, so it is not accepted.
+  const sid = payload && typeof payload.sid === "string" ? payload.sid : null;
+  if (!payload || !sid) return next();
 
-  // Tokens issued by passwordless sign-in carry a session id. A revoked or
-  // expired session stops working even though the JWT itself is still valid.
-  // Legacy password tokens have no session id and keep working until they expire.
-  const sid = typeof payload.sid === "string" && payload.sid ? payload.sid : null;
-  if (sid && !(await isSessionActive(c.env, sid))) {
-    c.set("user", null);
-    c.set("membership", null);
-    c.set("sessionId", null);
-    await next();
-    return;
-  }
+  const row = await first<any>(
+    c.env.DB,
+    `SELECT u.id, u.email, u.full_name
+       FROM auth_sessions s JOIN platform_users u ON u.id = s.user_id
+      WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.status = 'active'`,
+    [sid, payload.sub as string, new Date().toISOString()],
+  );
+  if (!row) return next();
   c.set("sessionId", sid);
-
-  const user: AuthUser = {
-    id: payload.sub as string,
-    email: payload.email as string,
-    fullName: payload.name as string,
-    isPlatformAdmin: !!payload.platformAdmin,
-  };
-  c.set("user", user);
+  // The cookie counts only together with the sign-in it was opened from.
+  const platform = await loadPlatform(c);
+  if (platform && platform.userId === row.id && platform.authSessionId === sid) c.set("platform", platform);
+  c.set("user", { id: row.id, email: row.email, fullName: row.full_name, isPlatformAdmin: !!c.get("platform") });
 
   const tenant = c.get("tenant");
-  if (tenant && !user.isPlatformAdmin) {
-    const m = await first<any>(c.env.DB, "SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ? AND status='active'", [tenant.tenantId, user.id]);
+  if (tenant && !schoolIsClosed(tenant.status)) {
+    const m = await first<any>(
+      c.env.DB,
+      "SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'",
+      [tenant.tenantId, row.id],
+    );
     if (m) {
       c.set("membership", { tenantId: tenant.tenantId, role: m.role });
-    } else {
-      c.set("membership", null);
-      // Tenant-scoped access requires an active membership. This is the single
-      // choke point that prevents any authenticated user from reading another
-      // school's data by setting X-Tenant-Slug. The parent/student portal is the
-      // one exception: it authorises each record through guardian linkage.
-      if (!c.req.path.startsWith("/api/portal")) {
-        return c.json({ error: "forbidden: no active membership for this school" }, 403);
-      }
+      c.set("access", await loadAccess(c.env.DB, tenant.tenantId, row.id, m.role));
     }
-  } else {
-    c.set("membership", null);
   }
   await next();
 }
 
-export function requireAuth(c: Context<{ Bindings: Env; Variables: AppVariables }>) {
-  const user = c.get("user");
-  if (!user) return c.json({ error: "unauthorized" }, 401);
-  return null;
+export function requireAuth(c: Ctx) {
+  return c.get("user") ? null : c.json({ error: "unauthorized" }, 401);
 }
 
-export function requireRole(...roles: string[]) {
-  return (c: Context<{ Bindings: Env; Variables: AppVariables }>) => {
-    const user = c.get("user");
-    const membership = c.get("membership");
-    const tenant = c.get("tenant");
-    if (!user) return c.json({ error: "unauthorized" }, 401);
-    if (user.isPlatformAdmin && !tenant) return null; // platform scope
-    if (!membership) return c.json({ error: "forbidden" }, 403);
-    if (!roles.includes(membership.role) && !user.isPlatformAdmin) return c.json({ error: "forbidden" }, 403);
-    return null;
+export function requireTenant(c: Ctx) {
+  return c.get("tenant") ? null : c.json({ error: "tenant not resolved" }, 400);
+}
+
+/** Second layer behind `accessControl`, kept next to the code it protects. */
+export function requirePermission(...perms: string[]) {
+  return async (c: Ctx) => {
+    if (!c.get("user")) return c.json({ error: "unauthorized" }, 401);
+    return can(c.get("access"), ...perms) ? null : c.json({ error: "forbidden" }, 403);
   };
 }
 
-export function requireTenant(c: Context<{ Bindings: Env; Variables: AppVariables }>) {
-  const tenant = c.get("tenant");
-  if (!tenant) return c.json({ error: "tenant not resolved" }, 400);
-  return null;
+export function requireRole(...roles: string[]) {
+  return (c: Ctx) => {
+    if (!c.get("user")) return c.json({ error: "unauthorized" }, 401);
+    const membership = c.get("membership");
+    return membership && roles.includes(membership.role) ? null : c.json({ error: "forbidden" }, 403);
+  };
 }

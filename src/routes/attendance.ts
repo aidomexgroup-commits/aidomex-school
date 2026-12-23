@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { classScope, studentScopeSql } from "../lib/access";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -20,6 +21,8 @@ app.get("/", async (c) => {
   const params: any[] = [t.tenantId];
   if (date) { sql += " AND a.date=?"; params.push(date); }
   if (classId) { sql += " AND a.class_id=?"; params.push(classId); }
+  const limit = studentScopeSql(classScope(c.get("access"), "attendance.read"), t.tenantId, "a.student_id");
+  sql += limit.sql; params.push(...limit.params);
   sql += " ORDER BY a.date DESC LIMIT 500";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ attendance: rows });

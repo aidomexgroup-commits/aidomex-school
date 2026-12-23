@@ -7,6 +7,7 @@ export default defineConfig({
     environment: "node",
     include: ["test/offline/**/*.test.ts"],
     testTimeout: 60000,
+    hookTimeout: 60000,
     fileParallelism: false,
   },
 });

@@ -1,3 +1,6 @@
+import type { Platform } from "./lib/platform";
+import type { Access } from "./lib/access";
+
 export type Env = {
   DB: D1Database;
   FILES: R2Bucket;
@@ -10,7 +13,9 @@ export type Env = {
   RESEND_API_KEY?: string;
   APP_URL?: string;
   PAYMENT_WEBHOOK_SECRET?: string;
+  /** Bot check for sign-ups. Both must be set, or the check is off. The site key is public. */
   TURNSTILE_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
 };
 
 export type Role =
@@ -27,12 +32,14 @@ export type TenantContext = {
   tenantId: string;
   slug: string;
   name: string;
+  status: string;
 };
 
 export type AuthUser = {
   id: string;
   email: string;
   fullName: string;
+  /** True only during an open command center session. The old database flag gives nothing. */
   isPlatformAdmin: boolean;
 };
 
@@ -44,7 +51,12 @@ export type Membership = {
 export type AppVariables = {
   tenant: TenantContext | null;
   user: AuthUser | null;
+  /** Set only while the membership is active and the school is open. */
   membership: Membership | null;
+  /** Roles, permissions and class limits behind that membership. */
+  access: Access | null;
   /** Server-side session id carried by the JWT, used for immediate logout. */
   sessionId: string | null;
+  /** Set only during an open command center session of active platform staff. */
+  platform: Platform | null;
 };

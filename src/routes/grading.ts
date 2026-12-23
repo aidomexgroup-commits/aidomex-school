@@ -5,13 +5,37 @@ import { audit } from "../lib/audit";
 import { z } from "zod";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { classScope, inClassScope, scopeSql, studentScopeSql } from "../lib/access";
 
 function esc(s: any): string { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+
+/** The colour goes into a style block, so anything but #rrggbb is replaced. */
+function safeColour(value: unknown): string {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#1e3a8a";
+}
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 app.use("*", async (c, next) => { const r = requireAuth(c); if (r) return r; const t = requireTenant(c); if (t) return t; await next(); });
 const manage = (c: any) => requireRole("owner","admin","teacher")(c);
 const approve = (c: any) => requireRole("owner","admin")(c);
+const readScope = (c: any) => classScope(c.get("access"), "grading.read");
+const enterScope = (c: any) => classScope(c.get("access"), "assessment.enter");
+
+/** Once approved, a result changes only through /results/:id/correct. */
+const LOCKED = new Set(["approved", "published", "corrected"]);
+
+/**
+ * A teacher may work on an assessment they created or one for a class AND
+ * subject they were assigned. Whole-school roles may work on any.
+ */
+async function mayEnter(c: any, assessment: any): Promise<boolean> {
+  if (enterScope(c) === "all") return true;
+  const userId = c.get("user")!.id;
+  if (!inClassScope(enterScope(c), assessment.class_id)) return false;
+  if (assessment.teacher_user_id === userId) return true;
+  return !!(await first(c.env.DB, "SELECT id FROM class_subjects WHERE tenant_id=? AND class_id=? AND subject_id IS ? AND teacher_user_id=?",
+    [assessment.tenant_id, assessment.class_id, assessment.subject_id, userId]));
+}
 
 // ---------- Grading schemes ----------
 app.get("/schemes", async (c) => {
@@ -66,6 +90,8 @@ app.get("/assessments", async (c) => {
   if (classId) { sql += " AND a.class_id=?"; params.push(classId); }
   if (subjectId) { sql += " AND a.subject_id=?"; params.push(subjectId); }
   if (termId) { sql += " AND a.term_id=?"; params.push(termId); }
+  const limit = scopeSql(readScope(c), "a.class_id");
+  sql += limit.sql; params.push(...limit.params);
   sql += " ORDER BY a.created_at DESC";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ assessments: rows });
@@ -75,22 +101,22 @@ app.post("/assessments", async (c) => {
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
   const user = c.get("user")!;
-  const membership = c.get("membership");
-  const role = membership?.role || (user.isPlatformAdmin ? "admin" : null);
   const title = (body?.title || "").toString().trim();
   if (!title) return c.json({ error: "title required" }, 400);
   const maxMarks = Number(body?.maxMarks ?? 100);
   const weight = Number(body?.weight ?? 1);
   if (!Number.isFinite(maxMarks) || maxMarks <= 0) return c.json({ error: "invalid maxMarks" }, 400);
   if (!Number.isFinite(weight) || weight < 0) return c.json({ error: "invalid weight" }, 400);
-  // teacher scoping
-  if (role === "teacher" && body?.classId && body?.subjectId) {
+  // A teacher needs both a class and a subject, and must be assigned to them.
+  const limited = enterScope(c) !== "all";
+  if (limited) {
+    if (!body?.classId || !body?.subjectId) return c.json({ error: "choose one of your classes and subjects" }, 400);
     const alloc = await first<any>(c.env.DB, "SELECT id FROM class_subjects WHERE tenant_id=? AND class_id=? AND subject_id=? AND teacher_user_id=?", [t.tenantId, body.classId, body.subjectId, user.id]);
     if (!alloc) return c.json({ error: "not assigned to this class/subject" }, 403);
   }
   const id = newId("asm");
   await run(c.env.DB, "INSERT INTO assessments (id, tenant_id, academic_year_id, term_id, class_id, stream_id, subject_id, teacher_user_id, curriculum_framework_id, title, category, max_marks, weight, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    [id, t.tenantId, body?.academicYearId || null, body?.termId || null, body?.classId || null, body?.streamId || null, body?.subjectId || null, body?.teacherUserId || user.id, body?.curriculumFrameworkId || null, title, body?.category || "continuous", maxMarks, weight, "draft"]);
+    [id, t.tenantId, body?.academicYearId || null, body?.termId || null, body?.classId || null, body?.streamId || null, body?.subjectId || null, (!limited && body?.teacherUserId) || user.id, body?.curriculumFrameworkId || null, title, body?.category || "continuous", maxMarks, weight, "draft"]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "assessment.created", targetType: "assessment", targetId: id });
   return c.json({ id }, 201);
 });
@@ -98,7 +124,17 @@ app.put("/assessments/:id/status", async (c) => {
   const t = c.get("tenant")!;
   const r = manage(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
-  await run(c.env.DB, "UPDATE assessments SET status=?, updated_at=? WHERE tenant_id=? AND id=?", [body?.status || "open", new Date().toISOString(), t.tenantId, c.req.param("id")]);
+  const next = body?.status || "open";
+  if (!["draft","open","submitted","closed","approved","published"].includes(next)) return c.json({ error: "invalid status" }, 400);
+  const existing = await first<any>(c.env.DB, "SELECT * FROM assessments WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  if (!existing) return c.json({ error: "not found" }, 404);
+  if (!(await mayEnter(c, existing))) return c.json({ error: "forbidden" }, 403);
+  // Approving, publishing and reopening are decisions for the school leadership.
+  if (LOCKED.has(existing.status) || LOCKED.has(next)) {
+    const rr = approve(c); if (rr) return rr;
+  }
+  await run(c.env.DB, "UPDATE assessments SET status=?, updated_at=? WHERE tenant_id=? AND id=?", [next, new Date().toISOString(), t.tenantId, existing.id]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "assessment.status_changed", targetType: "assessment", targetId: existing.id, metadata: { from: existing.status, to: next } });
   return c.json({ ok: true });
 });
 
@@ -107,7 +143,8 @@ app.get("/results", async (c) => {
   const t = c.get("tenant")!;
   const assessmentId = c.req.query("assessmentId");
   if (!assessmentId) return c.json({ error: "assessmentId required" }, 400);
-  const rows = await all(c.env.DB, "SELECT r.*, s.first_name, s.last_name FROM assessment_results r JOIN students s ON s.id=r.student_id WHERE r.tenant_id=? AND r.assessment_id=? ORDER BY s.last_name", [t.tenantId, assessmentId]);
+  const limit = studentScopeSql(readScope(c), t.tenantId, "r.student_id");
+  const rows = await all(c.env.DB, `SELECT r.*, s.first_name, s.last_name FROM assessment_results r JOIN students s ON s.id=r.student_id WHERE r.tenant_id=? AND r.assessment_id=?${limit.sql} ORDER BY s.last_name`, [t.tenantId, assessmentId, ...limit.params]);
   return c.json({ results: rows });
 });
 app.post("/results", async (c) => {
@@ -118,7 +155,8 @@ app.post("/results", async (c) => {
   if (!body?.assessmentId) return c.json({ error: "assessmentId required" }, 400);
   const assessment = await first<any>(c.env.DB, "SELECT * FROM assessments WHERE tenant_id=? AND id=?", [t.tenantId, body.assessmentId]);
   if (!assessment) return c.json({ error: "assessment not found" }, 404);
-  if (assessment.status === "approved" || assessment.status === "published") return c.json({ error: "assessment results are locked" }, 409);
+  if (!(await mayEnter(c, assessment))) return c.json({ error: "forbidden" }, 403);
+  if (LOCKED.has(assessment.status)) return c.json({ error: "assessment results are locked" }, 409);
   const maxMarks = Number(assessment.max_marks || body?.maxMarks || 100);
   if (!Number.isFinite(maxMarks) || maxMarks <= 0) return c.json({ error: "invalid max marks" }, 400);
   const records = Array.isArray(body?.records) ? body.records : [];
@@ -132,7 +170,7 @@ app.post("/results", async (c) => {
       if (!Number.isFinite(m) || m < 0 || m > maxMarks) return c.json({ error: `invalid mark for ${rec.studentId}` }, 400);
     }
     const existing = await first<any>(c.env.DB, "SELECT id, status FROM assessment_results WHERE tenant_id=? AND assessment_id=? AND student_id=?", [t.tenantId, body.assessmentId, rec.studentId]);
-    if (existing && (existing.status === "approved" || existing.status === "published")) {
+    if (existing && LOCKED.has(existing.status)) {
       return c.json({ error: `result locked for ${rec.studentId}` }, 409);
     }
     const pct = rec.rawMark === null || rec.rawMark === undefined ? null : (Number(rec.rawMark) / maxMarks) * 100;
@@ -154,13 +192,19 @@ app.put("/results/:id/status", async (c) => {
   const body = await c.req.json().catch(() => null);
   const allowed = ["draft","submitted","approved","published"];
   const next = allowed.includes(body?.status) ? body.status : "submitted";
-  const existing = await first<any>(c.env.DB, "SELECT status FROM assessment_results WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  const existing = await first<any>(c.env.DB, `SELECT r.status, a.tenant_id, a.class_id, a.subject_id, a.teacher_user_id, a.status AS assessment_status
+     FROM assessment_results r JOIN assessments a ON a.id=r.assessment_id WHERE r.tenant_id=? AND r.id=?`, [t.tenantId, c.req.param("id")]);
   if (!existing) return c.json({ error: "not found" }, 404);
-  if (existing.status === "approved" || existing.status === "published") return c.json({ error: "result locked" }, 409);
+  if (!(await mayEnter(c, existing))) return c.json({ error: "forbidden" }, 403);
+  // A corrected result may be approved or published again, never reopened.
+  const relock = existing.status === "corrected" && (next === "approved" || next === "published");
+  if (LOCKED.has(existing.status) && !relock) return c.json({ error: "result locked" }, 409);
+  if (LOCKED.has(existing.assessment_status) && !LOCKED.has(next)) return c.json({ error: "result locked" }, 409);
   if (next === "approved" || next === "published") {
     const rr = approve(c); if (rr) return rr;
   }
   await run(c.env.DB, "UPDATE assessment_results SET status=? WHERE tenant_id=? AND id=?", [next, t.tenantId, c.req.param("id")]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "result.status_changed", targetType: "assessment_result", targetId: c.req.param("id"), metadata: { from: existing.status, to: next } });
   return c.json({ ok: true });
 });
 
@@ -171,6 +215,10 @@ app.get("/approvals", async (c) => {
   let sql = "SELECT * FROM result_approvals WHERE tenant_id=?";
   const params: any[] = [t.tenantId];
   if (assessmentId) { sql += " AND assessment_id=?"; params.push(assessmentId); }
+  if (readScope(c) !== "all") {
+    sql += " AND assessment_id IN (SELECT id FROM assessments WHERE tenant_id=? AND class_id IN (SELECT value FROM json_each(?)))";
+    params.push(t.tenantId, JSON.stringify(readScope(c)));
+  }
   const rows = await all(c.env.DB, sql, params);
   return c.json({ approvals: rows });
 });
@@ -199,6 +247,8 @@ app.get("/report-cards", async (c) => {
   const params: any[] = [t.tenantId];
   if (studentId) { sql += " AND rc.student_id=?"; params.push(studentId); }
   if (termId) { sql += " AND rc.term_id=?"; params.push(termId); }
+  const limit = studentScopeSql(readScope(c), t.tenantId, "rc.student_id");
+  sql += limit.sql; params.push(...limit.params);
   sql += " ORDER BY rc.generated_at DESC";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ reportCards: rows });
@@ -228,14 +278,17 @@ app.put("/report-cards/:id/status", async (c) => {
   const body = await c.req.json().catch(() => null);
   const allowed = ["draft","approved","published"];
   const next = allowed.includes(body?.status) ? body.status : "published";
-  await run(c.env.DB, "UPDATE report_cards SET status=? WHERE tenant_id=? AND id=?", [next, t.tenantId, c.req.param("id")]);
+  const res = await run(c.env.DB, "UPDATE report_cards SET status=? WHERE tenant_id=? AND id=?", [next, t.tenantId, c.req.param("id")]);
+  if (!res.meta?.changes) return c.json({ error: "not found" }, 404);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "report_card.status_changed", targetType: "report_card", targetId: c.req.param("id"), metadata: { to: next } });
   return c.json({ ok: true });
 });
 
 // ---------- Progression ----------
 app.get("/progression", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT p.*, s.first_name, s.last_name FROM student_progression p JOIN students s ON s.id=p.student_id WHERE p.tenant_id=? ORDER BY p.created_at DESC", [t.tenantId]);
+  const limit = studentScopeSql(readScope(c), t.tenantId, "p.student_id");
+  const rows = await all(c.env.DB, `SELECT p.*, s.first_name, s.last_name FROM student_progression p JOIN students s ON s.id=p.student_id WHERE p.tenant_id=?${limit.sql} ORDER BY p.created_at DESC`, [t.tenantId, ...limit.params]);
   return c.json({ progression: rows });
 });
 app.post("/progression", async (c) => {
@@ -291,6 +344,7 @@ app.get("/report-cards/:id/data", async (c) => {
   const id = c.req.param("id");
   const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, s.gender, cl.name as class_name FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
   if (!rc) return c.json({ error: "not found" }, 404);
+  if (!inClassScope(readScope(c), rc.class_id)) return c.json({ error: "forbidden" }, 403);
   // assessments in term for student's class
   const assessments = await all<any>(c.env.DB, "SELECT a.*, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND a.term_id=? ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id]);
   const evidence = await all<any>(c.env.DB, "SELECT lce.*, co.description as outcome_description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=? ORDER BY lce.recorded_at DESC", [t.tenantId, rc.student_id]);
@@ -304,12 +358,13 @@ app.get("/report-cards/:id/html", async (c) => {
   const id = c.req.param("id");
   const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, cl.name as class_name, tn.name as school_name, tn.branding_json FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id JOIN tenants tn ON tn.id=rc.tenant_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
   if (!rc) return c.json({ error: "not found" }, 404);
+  if (!inClassScope(readScope(c), rc.class_id)) return c.json({ error: "forbidden" }, 403);
   const assessments = await all<any>(c.env.DB, "SELECT a.title, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND (a.term_id IS ? OR a.term_id=?) ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id, rc.term_id]);
   const evidence = await all<any>(c.env.DB, "SELECT lce.rating, lce.evidence_type, co.description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=?", [t.tenantId, rc.student_id]);
   const attendance = await first<any>(c.env.DB, "SELECT COUNT(*) as total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) as present FROM attendance WHERE tenant_id=? AND student_id=?", [t.tenantId, rc.student_id]);
   let branding: any = {};
   try { branding = rc.branding_json ? JSON.parse(rc.branding_json) : {}; } catch {}
-  const primary = branding.primaryColor || "#1e3a8a";
+  const primary = safeColour(branding.primaryColor);
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Report Card</title>
 <style>
   body{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#1f2937;}
@@ -331,14 +386,14 @@ app.get("/report-cards/:id/html", async (c) => {
 </div>
 <div class="info">
   <div><strong>Student:</strong> ${esc(rc.first_name)} ${esc(rc.last_name)}</div>
-  <div><strong>Admission No:</strong> ${rc.admission_no || "—"}</div>
-  <div><strong>Class:</strong> ${rc.class_name || "—"}</div>
-  <div><strong>Status:</strong> ${rc.status}</div>
+  <div><strong>Admission No:</strong> ${esc(rc.admission_no || "—")}</div>
+  <div><strong>Class:</strong> ${esc(rc.class_name || "—")}</div>
+  <div><strong>Status:</strong> ${esc(rc.status)}</div>
   <div><strong>Attendance:</strong> ${attendance?.present || 0}/${attendance?.total || 0}</div>
 </div>
 <div class="section">Assessment Results</div>
 <table><thead><tr><th>Assessment</th><th>Mark</th><th>%</th><th>Grade</th><th>Comment</th></tr></thead><tbody>
-${assessments.map((a:any) => `<tr><td>${esc(a.title)}</td><td>${a.raw_mark ?? "—"}</td><td>${a.percentage != null ? Number(a.percentage).toFixed(1) : "—"}</td><td>${esc(a.grade || "—")}</td><td>${esc(a.teacher_comment || "")}</td></tr>`).join("")}
+${assessments.map((a:any) => `<tr><td>${esc(a.title)}</td><td>${esc(a.raw_mark ?? "—")}</td><td>${a.percentage != null ? Number(a.percentage).toFixed(1) : "—"}</td><td>${esc(a.grade || "—")}</td><td>${esc(a.teacher_comment || "")}</td></tr>`).join("")}
 </tbody></table>
 <div class="section">Competency Evidence</div>
 <ul style="font-size:13px;">
@@ -356,12 +411,13 @@ app.get("/report-cards/:id/pdf", async (c) => {
   const id = c.req.param("id");
   const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, cl.name as class_name, tn.name as school_name, tn.branding_json FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id JOIN tenants tn ON tn.id=rc.tenant_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
   if (!rc) return c.json({ error: "not found" }, 404);
+  if (!inClassScope(readScope(c), rc.class_id)) return c.json({ error: "forbidden" }, 403);
   const assessments = await all<any>(c.env.DB, "SELECT a.title, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND (a.term_id IS ? OR a.term_id=?) ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id, rc.term_id]);
   const evidence = await all<any>(c.env.DB, "SELECT lce.rating, lce.evidence_type, co.description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=?", [t.tenantId, rc.student_id]);
   const attendance = await first<any>(c.env.DB, "SELECT COUNT(*) as total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) as present FROM attendance WHERE tenant_id=? AND student_id=?", [t.tenantId, rc.student_id]);
   let branding: any = {};
   try { branding = rc.branding_json ? JSON.parse(rc.branding_json) : {}; } catch {}
-  const primaryHex = (branding.primaryColor || "#1e3a8a").replace("#", "");
+  const primaryHex = safeColour(branding.primaryColor).slice(1);
   const primary = rgb(parseInt(primaryHex.slice(0,2),16)/255, parseInt(primaryHex.slice(2,4),16)/255, parseInt(primaryHex.slice(4,6),16)/255);
 
   const pdf = await PDFDocument.create();
@@ -414,6 +470,7 @@ app.get("/report-cards/:id/pdf", async (c) => {
 app.get("/analytics/class/:classId", async (c) => {
   const t = c.get("tenant")!;
   const classId = c.req.param("classId");
+  if (!inClassScope(readScope(c), classId)) return c.json({ error: "forbidden" }, 403);
   const termId = c.req.query("termId");
   let sql = "SELECT a.id, a.title, a.subject_id, s.name as subject_name, AVG(ar.percentage) as avg_pct, MIN(ar.percentage) as min_pct, MAX(ar.percentage) as max_pct, COUNT(ar.id) as count FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id LEFT JOIN subjects s ON s.id=a.subject_id WHERE a.tenant_id=? AND a.class_id=?";
   const params: any[] = [t.tenantId, classId];
@@ -431,6 +488,8 @@ app.get("/analytics/subject/:subjectId", async (c) => {
   const params: any[] = [t.tenantId, subjectId];
   if (classId) { sql += " AND a.class_id=?"; params.push(classId); }
   if (termId) { sql += " AND a.term_id=?"; params.push(termId); }
+  const limit = scopeSql(readScope(c), "a.class_id");
+  sql += limit.sql; params.push(...limit.params);
   sql += " GROUP BY a.id ORDER BY a.created_at DESC";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ subjectAnalytics: rows });

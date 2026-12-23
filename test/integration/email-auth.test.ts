@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { env } from "cloudflare:test";
 import { app } from "../../src/index";
+import { useKnownInvitationToken } from "./support";
 
 const TEST_SECRET = "integration-test-secret";
 const INSTITUTION_LEGAL = {
@@ -411,6 +412,8 @@ describe("passwordless email authentication", () => {
     );
     expect(invite.status).toBe(201);
     const inviteBody = (await invite.json()) as any;
+    expect(inviteBody.token).toBeUndefined();
+    const inviteToken = await useKnownInvitationToken(inviteBody.id);
 
     const { res } = await signIn(mailbox, inviteeEmail);
     const session = (await res.json()) as any;
@@ -420,7 +423,7 @@ describe("passwordless email authentication", () => {
       mailbox,
       "POST",
       "/api/auth/invitation/accept",
-      { token: inviteBody.token, legalAcceptance: USER_LEGAL },
+      { token: inviteToken, legalAcceptance: USER_LEGAL },
       { token: session.token },
     );
     expect(accepted.status).toBe(200);
@@ -449,7 +452,7 @@ describe("passwordless email authentication", () => {
     expect(finance.status).toBe(403);
 
     // The invitation is single use.
-    const again = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: inviteBody.token, legalAcceptance: USER_LEGAL }, {
+    const again = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: inviteToken, legalAcceptance: USER_LEGAL }, {
       token: acceptedBody.token,
     });
     expect(again.status).toBe(409);
@@ -463,7 +466,7 @@ describe("passwordless email authentication", () => {
       { email: otherEmail, roleCode: "teacher" },
       { token: owner.token, tenant: owner.tenant.slug },
     );
-    const otherToken = ((await otherInvite.json()) as any).token;
+    const otherToken = await useKnownInvitationToken(((await otherInvite.json()) as any).id);
     const wrongAccount = await call(mailbox, "POST", "/api/auth/invitation/accept", { token: otherToken, legalAcceptance: USER_LEGAL }, {
       token: acceptedBody.token,
     });
@@ -508,9 +511,12 @@ describe("passwordless email authentication", () => {
     const registerBody = (await register.json()) as any;
     expect(registerBody.token).toBeUndefined();
 
+    // Nobody has proved the address yet, so the password sent above opens nothing.
     const login = await call(mailbox, "POST", "/api/auth/login", { email, password: "Pass12345!" });
-    expect(login.status).toBe(200);
-    const data = (await login.json()) as any;
+    expect(login.status).toBe(401);
+    const { res } = await signIn(mailbox, email);
+    const data = (await res.json()) as any;
+    expect(data.membership.role).toBe("owner");
     const me = await call(mailbox, "GET", "/api/auth/me", undefined, { token: data.token });
     expect(me.status).toBe(200);
     expect(((await me.json()) as any).user.email).toBe(email);

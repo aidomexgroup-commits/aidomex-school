@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
+import { classScope, studentScopeSql } from "../lib/access";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 app.use("*", async (c, next) => { const r = requireAuth(c); if (r) return r; const t = requireTenant(c); if (t) return t; await next(); });
@@ -100,7 +101,8 @@ app.post("/boarding/allocate", async (c) => {
 // Health visits
 app.get("/health", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT h.*, s.first_name, s.last_name FROM health_visits h JOIN students s ON s.id=h.student_id WHERE h.tenant_id=? ORDER BY h.visited_at DESC", [t.tenantId]);
+  const limit = studentScopeSql(classScope(c.get("access"), "health.read"), t.tenantId, "h.student_id");
+  const rows = await all(c.env.DB, `SELECT h.*, s.first_name, s.last_name FROM health_visits h JOIN students s ON s.id=h.student_id WHERE h.tenant_id=?${limit.sql} ORDER BY h.visited_at DESC`, [t.tenantId, ...limit.params]);
   return c.json({ visits: rows });
 });
 app.post("/health", async (c) => {
@@ -150,7 +152,8 @@ app.post("/sports/teams", async (c) => {
 // Club memberships
 app.get("/clubs", async (c) => {
   const t = c.get("tenant")!;
-  const rows = await all(c.env.DB, "SELECT cm.*, s.first_name, s.last_name FROM club_memberships cm JOIN students s ON s.id=cm.student_id WHERE cm.tenant_id=? ORDER BY cm.club_name", [t.tenantId]);
+  const limit = studentScopeSql(classScope(c.get("access"), "studentlife.read"), t.tenantId, "cm.student_id");
+  const rows = await all(c.env.DB, `SELECT cm.*, s.first_name, s.last_name FROM club_memberships cm JOIN students s ON s.id=cm.student_id WHERE cm.tenant_id=?${limit.sql} ORDER BY cm.club_name`, [t.tenantId, ...limit.params]);
   return c.json({ memberships: rows });
 });
 app.post("/clubs", async (c) => {

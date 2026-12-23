@@ -1,8 +1,9 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import type { ReactNode } from "react";
-import { api, setToken, setTenantSlug, getToken, getTenantSlug } from "../lib/api";
+import { withHumanCheck } from "../lib/humanCheck";
+import { api, setToken, setTenantSlug, getToken, getTenantSlug, SESSION_ENDED } from "../lib/api";
 
-type User = { id: string; email: string; name: string; platformAdmin?: boolean };
+type User = { id: string; email: string; name: string };
 type Tenant = { id: string; slug: string; name: string } | null;
 
 type OtpResult = {
@@ -16,7 +17,8 @@ type Ctx = {
   tenantSlug: string | null;
   loading: boolean;
   login: (email: string, password: string, tenantSlug?: string) => Promise<void>;
-  createSchool: (data: { schoolName: string; adminName?: string; roleCode?: string; legalAcceptance?: unknown }) => Promise<void>;
+  createSchool: (data: { schoolName: string; adminName?: string; roleCode?: string; legalAcceptance?: unknown; notDuplicate?: boolean; website?: string }) => Promise<void>;
+  registerAccount: (data: { fullName: string; legalAcceptance: unknown; website?: string }) => Promise<void>;
   requestEmailCode: (email: string, tenantSlug?: string) => Promise<{ resendAfterSeconds: number }>;
   verifyEmailCode: (email: string, code: string, tenantSlug?: string, fullName?: string) => Promise<OtpResult>;
   applyInvitation: (inviteToken: string, legalAcceptance?: unknown) => Promise<void>;
@@ -37,10 +39,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const tok = getToken();
     if (!tok) { setLoading(false); return; }
     api("/auth/me").then((d) => {
-      setUser(d.user);
+      setUser({ ...d.user, name: d.user.name || d.user.fullName });
       setTenantState(d.tenant);
       if (d.tenant?.slug) setTenantSlugState(d.tenant.slug);
-    }).catch(() => { setToken(null); }).finally(() => setLoading(false));
+    }).catch(() => { /* an ended session is handled below; a network failure keeps it */ }).finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const ended = () => { setUser(null); setTenantState(null); };
+    // Signing in or out in another tab changes who this browser is.
+    const changed = (e: StorageEvent) => { if (e.key === "aidomex_token" && e.oldValue !== e.newValue) window.location.reload(); };
+    window.addEventListener(SESSION_ENDED, ended);
+    window.addEventListener("storage", changed);
+    return () => { window.removeEventListener(SESSION_ENDED, ended); window.removeEventListener("storage", changed); };
   }, []);
 
   const applySession = (token: string, nextUser: User, slug: string | null) => {
@@ -48,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(nextUser);
     setTenantSlug(slug);
     setTenantSlugState(slug);
+    setTenantState(null);
   };
 
   const login = async (email: string, password: string, ts?: string) => {
@@ -57,17 +69,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // School creation requires a verified session: the caller has already
   // completed the email-code step, which on its own grants no school or role.
-  const createSchool = async (data: { schoolName: string; adminName?: string; roleCode?: string; legalAcceptance?: unknown }) => {
-    const d = await api("/auth/school/register", { method: "POST", body: JSON.stringify(data) });
+  const createSchool = async (data: { schoolName: string; adminName?: string; roleCode?: string; legalAcceptance?: unknown; notDuplicate?: boolean; website?: string }) => {
+    const d = await withHumanCheck((humanToken) => api("/auth/school/register", { method: "POST", body: JSON.stringify({ ...data, humanToken }) }));
     applySession(d.token, d.user, d.tenant.slug);
     setTenantState(d.tenant);
   };
 
+  const registerAccount = async (data: { fullName: string; legalAcceptance: unknown; website?: string }) => {
+    const d = await withHumanCheck((humanToken) => api("/auth/account/register", { method: "POST", body: JSON.stringify({ ...data, humanToken }) }));
+    setUser(d.user);
+  };
+
   const requestEmailCode = async (email: string, ts?: string) => {
-    return api("/auth/otp/request", {
+    return withHumanCheck((humanToken) => api("/auth/otp/request", {
       method: "POST",
-      body: JSON.stringify({ email, tenantSlug: ts || undefined }),
-    });
+      body: JSON.stringify({ email, tenantSlug: ts || undefined, humanToken }),
+    }));
   };
 
   const verifyEmailCode = async (email: string, code: string, ts?: string, fullName?: string): Promise<OtpResult> => {
@@ -97,10 +114,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setTenantSlugState(null);
   };
 
-  const setTenant = (s: string | null) => { setTenantSlug(s); setTenantSlugState(s); };
+  const setTenant = (s: string | null) => { setTenantSlug(s); setTenantSlugState(s); setTenantState(null); };
 
   return (
-    <AuthContext.Provider value={{ user, tenant, tenantSlug, loading, login, createSchool, requestEmailCode, verifyEmailCode, applyInvitation, logout, setTenant }}>
+    <AuthContext.Provider value={{ user, tenant, tenantSlug, loading, login, createSchool, registerAccount, requestEmailCode, verifyEmailCode, applyInvitation, logout, setTenant }}>
       {children}
     </AuthContext.Provider>
   );

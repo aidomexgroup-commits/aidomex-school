@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, apiAllowed } from "../lib/api";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -29,8 +29,8 @@ export default function Operations() {
   const load = async () => {
     try {
       const [s, b, d, w, p, st] = await Promise.all([
-        api("/ops/library/sections"), api("/ops/library/books"), api("/ops/discipline"),
-        api("/ops/welfare"), api("/ops/prefects"), api("/students"),
+        apiAllowed("/ops/library/sections"), apiAllowed("/ops/library/books"), apiAllowed("/ops/discipline"),
+        apiAllowed("/ops/welfare"), apiAllowed("/ops/prefects"), apiAllowed("/students"),
       ]);
       setSections(s.sections || []); setBooks(b.books || []); setIncidents(d.incidents || []);
       setReferrals(w.referrals || []); setPrefects(p.prefects || []); setStudents(st.students || []);
