@@ -4,6 +4,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, newId, now } from "../lib/db";
 import { audit } from "../lib/audit";
 import { changeWithAudit } from "../lib/platform";
+import { errorByRef } from "./monitoring";
 import { CATEGORIES, PRIORITIES, STATUSES, conversation, notifyRequester, saveFile, sendFile, ticketById, type Ticket } from "../lib/support";
 
 /** Tickets for support agents and owners. Mounted under /api/command. */
@@ -11,7 +12,7 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 const DONE = "('resolved','closed')";
 const me = (c: any): string => c.get("user").id;
 
-const isSafetyReader = async (c: any, userId = me(c)) => !!(await first(c.env.DB, "SELECT user_id FROM child_safety_readers WHERE user_id = ?", [userId]));
+export const isSafetyReader = async (c: any, userId = me(c)) => !!(await first(c.env.DB, "SELECT user_id FROM child_safety_readers WHERE user_id = ?", [userId]));
 
 /** Staff who are not named get the same "not found" for a child-safety report as for no ticket. */
 async function openable(c: any): Promise<Ticket | null> {
@@ -23,18 +24,18 @@ const log = (c: any, t: Ticket, action: string, metadata: object = {}) => ({
   actorUserId: me(c), action: `command.${action}`, targetType: "support_ticket", targetId: t.id, metadata: { number: t.number, ...metadata },
 });
 
-const LIST = `
+export const LIST = `
   FROM support_tickets t
   JOIN support_reply_times r ON r.kind = CASE WHEN t.category = 'child_safety' THEN 'child_safety' ELSE t.priority END
   LEFT JOIN platform_users u ON u.id = t.user_id
   LEFT JOIN tenants s ON s.id = t.tenant_id
   LEFT JOIN platform_users a ON a.id = t.assignee_id`;
-const COLUMNS = `t.id, t.number, t.subject, t.category, t.priority, t.status, t.created_at AS createdAt, t.updated_at AS updatedAt,
+export const COLUMNS = `t.id, t.number, t.subject, t.category, t.priority, t.status, t.created_at AS createdAt, t.updated_at AS updatedAt,
   COALESCE(u.full_name, t.visitor_name) AS person, s.name AS schoolName, a.full_name AS assignee,
   CASE WHEN t.waiting_since IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%SZ', t.waiting_since, '+' || r.hours || ' hours') END AS dueAt`;
-const OVERDUE = `(t.waiting_since IS NOT NULL AND t.status NOT IN ${DONE} AND julianday(t.waiting_since) + r.hours / 24.0 < julianday('now'))`;
+export const OVERDUE = `(t.waiting_since IS NOT NULL AND t.status NOT IN ${DONE} AND julianday(t.waiting_since) + r.hours / 24.0 < julianday('now'))`;
 
-const VIEWS: Record<string, string> = {
+export const VIEWS: Record<string, string> = {
   open: `t.status NOT IN ${DONE} AND t.category <> 'child_safety'`,
   mine: `t.assignee_id = ?2 AND t.status NOT IN ${DONE}`,
   overdue: OVERDUE,
@@ -50,7 +51,7 @@ app.get("/tickets", async (c) => {
   const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
   // A search looks everywhere this person may look, not only in the chosen list.
   const where = q
-    ? `(CAST(t.number AS TEXT) = ltrim(?3, '#') OR t.subject LIKE ?4 ESCAPE '\\' OR u.full_name LIKE ?4 ESCAPE '\\' OR u.email LIKE ?4 ESCAPE '\\'
+    ? `(CAST(t.number AS TEXT) = ltrim(?3, '#') OR t.error_ref = upper(?3) OR t.subject LIKE ?4 ESCAPE '\\' OR u.full_name LIKE ?4 ESCAPE '\\' OR u.email LIKE ?4 ESCAPE '\\'
         OR t.visitor_name LIKE ?4 ESCAPE '\\' OR t.visitor_email LIKE ?4 ESCAPE '\\' OR s.name LIKE ?4 ESCAPE '\\'
         OR EXISTS (SELECT 1 FROM support_messages m WHERE m.ticket_id = t.id AND m.body LIKE ?4 ESCAPE '\\'))`
     : VIEWS[view];
@@ -85,14 +86,15 @@ app.get("/tickets/:id", async (c) => {
   const reader = await isSafetyReader(c);
   const [row, others, agents, messages] = await Promise.all([
     first<any>(c.env.DB, `SELECT ${COLUMNS}, ${OVERDUE} AS overdue, COALESCE(u.email, t.visitor_email) AS email, t.assignee_id AS assigneeId, t.shared_with_school AS shared,
-        t.opened_from AS openedFrom, (SELECT number FROM support_tickets x WHERE x.id = t.merged_into) AS mergedInto ${LIST} WHERE t.id = ?`, [t.id]),
+        t.opened_from AS openedFrom, t.error_ref AS errorRef, (SELECT number FROM support_tickets x WHERE x.id = t.merged_into) AS mergedInto ${LIST} WHERE t.id = ?`, [t.id]),
     all<any>(c.env.DB, `SELECT o.id, o.number, o.subject, o.status, (o.merged_into = ?) AS merged FROM support_tickets o
       WHERE ${same[0]} AND o.id <> ? AND (o.category <> 'child_safety' OR ? = 1) ORDER BY o.updated_at DESC LIMIT 20`, [t.id, same[1], t.id, reader ? 1 : 0]),
     all<any>(c.env.DB, `SELECT p.user_id AS id, x.full_name AS name FROM platform_staff p JOIN platform_users x ON x.id = p.user_id AND x.status = 'active'
       WHERE p.status = 'active' AND p.role IN ('owner','support') AND (? = 0 OR EXISTS (SELECT 1 FROM child_safety_readers r WHERE r.user_id = p.user_id)) ORDER BY x.full_name`, [safety ? 1 : 0]),
     conversation(c.env.DB, t.id, true),
   ]);
-  return c.json({ ticket: { ...row, overdue: !!row.overdue, shared: !!row.shared, visitor: !t.user_id }, messages, agents, others: others.map((o) => ({ ...o, merged: !!o.merged })) });
+  const fault = row.errorRef ? await errorByRef(c.env.DB, row.errorRef) : null;
+  return c.json({ fault, ticket: { ...row, overdue: !!row.overdue, shared: !!row.shared, visitor: !t.user_id }, messages, agents, others: others.map((o) => ({ ...o, merged: !!o.merged })) });
 });
 
 const messageSchema = z.object({ message: z.string().trim().min(2).max(5000), private: z.boolean().default(false), status: z.enum(["open", "waiting", "resolved"]).default("waiting") });

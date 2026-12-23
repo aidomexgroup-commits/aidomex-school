@@ -8,6 +8,7 @@ import Input from "../components/ui/Input";
 import { api } from "../lib/api";
 import { friendlyError } from "../lib/nextPath";
 import { CATEGORY, PRIORITY, STATUS, sendFiles, when } from "../lib/support";
+import { ErrorFacts } from "./Monitoring";
 import type { Me } from "./shared";
 import { LoadState, useLoad } from "./pages";
 
@@ -153,6 +154,7 @@ function TicketView({ id, me, onOpen, onBack }: { id: string; me: Me; onOpen: (i
               </label>
             ))}
             {t.assigneeId !== me.userId && <Button size="sm" variant="secondary" disabled={busy} onClick={() => put({ assigneeId: me.userId })}>Assign to me</Button>}
+            {t.errorRef && <div className="border-t border-border pt-3"><p className="mb-2 font-medium">Attached error</p>{data.fault ? <ErrorFacts e={data.fault} /> : <p className="text-text-muted">{t.errorRef}. The details were deleted after 30 days.</p>}</div>}
             {data.others.length > 0 && (
               <div>
                 <p className="font-medium">Other tickets of this person</p>

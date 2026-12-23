@@ -81,6 +81,8 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/public/support": open,
   "POST /api/public/support/open": open,
   "POST /api/public/support/reply": open,
+  "GET /api/public/rum": open,
+  "POST /api/public/rum": open,
   "POST /api/public/appeals": open,
   "POST /api/public/appeals/open": open,
   "GET /api/account/notices": session,
@@ -163,6 +165,19 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/org/students/:id/status": may("students.write"),
   "GET /api/org/students/:id/medical": may("health.read", "students.sensitive"),
   "POST /api/org/students/:id/medical": may("health.write", "students.sensitive"),
+
+  // Parent approvals, members and class assignment
+  "GET /api/people/summary": may("guardians.write"),
+  "GET /api/people/requests": may("guardians.write"),
+  "POST /api/people/requests/:id": may("guardians.write"),
+  "GET /api/people/students": may("guardians.write"),
+  "GET /api/people/links": may("guardians.write"),
+  "POST /api/people/links/:id": may("guardians.write"),
+  "GET /api/people/members": may("roles.manage"),
+  "POST /api/people/members/:userId/status": may("roles.manage"),
+  "GET /api/people/members/:userId/classes": may("roles.manage"),
+  "POST /api/people/members/:userId/classes": may("roles.manage"),
+  "POST /api/people/members/:userId/classes/:id/remove": may("roles.manage"),
 
   // Students, guardians, admissions
   "GET /api/students": may("students.read"),
@@ -383,6 +398,7 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/workforce/approvals/:id": may("approvals.decide"),
   "GET /api/workforce/invitations": may("invitations.manage", "staff.read"),
   "POST /api/workforce/invitations": may("invitations.manage"),
+  "POST /api/workforce/invitations/:id/resend": may("invitations.manage"),
   "POST /api/workforce/invitations/:id/revoke": may("invitations.manage"),
   "POST /api/workforce/import": may("staff.write"),
   "POST /api/workforce/staff/:id/transfer": may("staff.write"),
@@ -453,6 +469,11 @@ export const POLICY: Record<string, Rule> = {
   "GET /api/command/appeals": platform("accounts.moderate"),
   "POST /api/command/appeals/:id": serious("accounts.moderate"),
   "POST /api/command/requests/:id": serious("accounts.moderate"),
+  "GET /api/command/overview": platform("command.open"),
+  "GET /api/command/monitoring": platform("monitoring.read"),
+  "GET /api/command/monitoring/errors/:ref": platform("monitoring.read"),
+  "GET /api/command/monitoring/settings": platform("staff.manage"),
+  "PUT /api/command/monitoring/settings": serious("staff.manage"),
   "GET /api/command/signups": platform("registrations.moderate"),
   "POST /api/command/signups/:id": platform("registrations.moderate"),
 };

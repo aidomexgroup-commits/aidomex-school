@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import Card from "../components/ui/Card";
 import { api } from "../lib/api";
 import { friendlyError } from "../lib/nextPath";
-import { PLATFORM_ROLE_NAMES, type Me } from "./shared";
+import { PLATFORM_ROLE_NAMES } from "./shared";
 
 /** Loads one address and keeps loading, error and data apart. */
 export function useLoad<T>(path: string) {
@@ -22,22 +21,6 @@ export function LoadState({ error, onRetry }: { error: string; onRetry: () => vo
     : <p className="text-sm text-text-muted">Loading…</p>;
 }
 export const when = (iso: string | null) => (iso ? new Date(/Z|\+/.test(iso) ? iso : iso.replace(" ", "T") + "Z").toLocaleString() : "Never");
-
-export function Start({ me }: { me: Me }) {
-  return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold text-text">Welcome, {me.name}</h1>
-      <Card className="p-5 text-sm text-text">
-        <p>Your platform role is <strong>{PLATFORM_ROLE_NAMES[me.role]}</strong>. This session closes after 30 minutes without use, and at {when(me.expiresAt)} at the latest.</p>
-        {me.menu.length > 1 ? (
-          <ul className="mt-4 space-y-2">
-            {me.menu.filter((i) => i.to !== "/command").map((i) => <li key={i.to}><Link to={i.to} className="font-medium text-brand hover:underline">{i.label}</Link></li>)}
-          </ul>
-        ) : <p className="mt-3 text-text-muted">There is nothing else for this role to open yet.</p>}
-      </Card>
-    </div>
-  );
-}
 
 const ACTIONS: Record<string, string> = {
   "command.signed_in": "opened the command center",
@@ -70,6 +53,7 @@ const ACTIONS: Record<string, string> = {
   "command.school_sign_out": "signed everybody out at",
   "command.school_suspend_requested": "asked to suspend the school",
   "command.school_suspend_refused": "refused or took back the suspension of",
+  "command.monitoring_changed": "changed the monitoring settings",
   "command.appeal_accepted": "accepted the appeal of",
   "command.appeal_refused": "refused the appeal of",
   "platform.tenant_status_changed": "changed the status of",
@@ -84,6 +68,11 @@ function describe(d: any): string {
   if (d.outcome) parts.push(d.outcome === "fine" ? "Looks fine" : "A problem");
   if (d.reason) parts.push(REFUSALS[d.reason] || `Reason: ${d.reason}`);
   return parts.join(". ");
+}
+
+/** One sentence: who did what to whom. */
+export function ActionLine({ r }: { r: any }) {
+  return <p className="break-words"><strong>{r.actorName}</strong> {ACTIONS[r.action] || r.action} {r.details.number ? <strong>{r.details.number}</strong> : null} {r.targetName !== r.actorName && (r.targetName || r.schoolName) ? <strong>{r.targetName || r.schoolName}</strong> : null}</p>;
 }
 
 export function Activity() {
@@ -106,7 +95,7 @@ export function Activity() {
           <ol>
             {rows.map((r) => (
               <li key={r.id} className="border-b border-border px-4 py-3 text-sm last:border-0">
-                <p><strong>{r.actorName}</strong> {ACTIONS[r.action] || r.action} {r.details.number ? <strong>{r.details.number}</strong> : null} {r.targetName !== r.actorName && (r.targetName || r.schoolName) ? <strong>{r.targetName || r.schoolName}</strong> : null}</p>
+                <ActionLine r={r} />
                 <p className="text-text-muted">{when(r.createdAt)}{describe(r.details) ? `. ${describe(r.details)}` : ""}</p>
               </li>
             ))}

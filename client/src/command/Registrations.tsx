@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import InstitutionSite from "../components/institution/InstitutionSite";
+import ReasonForm from "../components/ReasonForm";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
-import Input from "../components/ui/Input";
 import { api, apiBlob } from "../lib/api";
 import { friendlyError } from "../lib/nextPath";
 import { LoadState, useLoad, when } from "./pages";
 
-const FLAGS: Record<string, string> = {
+export const FLAGS: Record<string, string> = {
   similar_school: "Name very similar to another school",
   many_from_one_address: "Many sign-ups from one internet address",
   throwaway_email: "Throwaway email address",
@@ -20,15 +19,7 @@ const FLAGS: Record<string, string> = {
 };
 const flagText = (f: any) => `${FLAGS[f.reason] || f.reason}${f.detail ? `: ${f.detail}` : ""}`;
 
-export function ReasonForm({ label, busy, onSend, onCancel }: { label: string; busy: boolean; onSend: (reason: string) => void; onCancel: () => void }) {
-  const [reason, setReason] = useState("");
-  return (
-    <form className="mt-3 rounded-lg bg-muted p-3 text-sm" onSubmit={(e: FormEvent) => { e.preventDefault(); onSend(reason); }}>
-      <label className="block font-medium text-text">{label}<Input className="mt-1" value={reason} onChange={(e) => setReason(e.target.value)} minLength={5} maxLength={500} required autoFocus /></label>
-      <div className="mt-3 flex gap-2"><Button size="sm" disabled={busy}>Confirm</Button><Button size="sm" type="button" variant="secondary" onClick={onCancel}>Cancel</Button></div>
-    </form>
-  );
-}
+export { ReasonForm };
 
 export function Listings() {
   const { data, error, reload } = useLoad<{ listings: any[] }>("/command/listings");

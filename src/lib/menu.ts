@@ -23,6 +23,7 @@ export const MENU: MenuItem[] = [
   { to: "/payments", label: "Payments", icon: "card", section: "Academics & People", anyOf: ["fees.read"] },
   { to: "/finance", label: "Finance & HR", icon: "users", section: "Academics & People", anyOf: ["finance.read", "hr.read", "payroll.read"] },
   { to: "/workforce", label: "Staff & Invitations", icon: "userPlus", section: "Academics & People", anyOf: ["staff.write", "invitations.manage", "approvals.decide"] },
+  { to: "/people", label: "Parents & Access", icon: "lock", section: "Academics & People", anyOf: ["guardians.write", "roles.manage"] },
   { to: "/analytics", label: "Analytics", icon: "chart", section: "Engagement", anyOf: ["analytics.read"] },
   { to: "/lms", label: "Learning", icon: "bookOpen", section: "Engagement", anyOf: ["lms.read", "portal.student"] },
   { to: "/grading", label: "Grading", icon: "assessment", section: "Engagement", anyOf: ["grading.read"] },

@@ -35,7 +35,10 @@ app.post("/allocations", async (c) => {
   const t = c.get("tenant")!;
   const r = await requirePermission("academics.classes.write")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
-  if (!body?.classId) return c.json({ error: "classId required" }, 400);
+  if (!body?.classId || !body?.subjectId) return c.json({ error: "Choose a class and a subject." }, 400);
+  if (await first(c.env.DB, "SELECT id FROM class_subjects WHERE tenant_id=? AND class_id=? AND subject_id=?", [t.tenantId, body.classId, body.subjectId])) {
+    return c.json({ error: "This class already has this subject. Change its teacher under Parents & Access, Members." }, 409);
+  }
   const id = newId("cs");
   await run(c.env.DB, "INSERT INTO class_subjects (id, tenant_id, class_id, subject_id, teacher_user_id) VALUES (?,?,?,?,?)",
     [id, t.tenantId, body?.classId, body?.subjectId || null, body?.teacherUserId || null]);

@@ -11,7 +11,7 @@ import { api } from "../lib/api";
 import { friendlyError } from "../lib/nextPath";
 
 type SentRequest = { id: string; schoolSlug: string; childReference: string; childName: string; status: string };
-export const REQUEST_STATUS: Record<string, string> = { pending: "Waiting for the school", approved: "Approved", rejected: "Not approved", cancelled: "Cancelled" };
+export const REQUEST_STATUS: Record<string, string> = { pending: "Waiting for the school", approved: "Approved", rejected: "Not approved", cancelled: "Cancelled", ended: "Connection ended by the school" };
 
 export default function RequestParentAccess() {
   const { slug = "" } = useParams<{ slug: string }>();

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, getToken, getTenantSlug } from "../lib/api";
+import ReasonForm from "../components/ReasonForm";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -407,8 +408,10 @@ function StaffDetail({ detail, roles, onClose, refresh, setError }: any) {
 }
 
 function ApprovalsView({ approvals, refresh, setError }: any) {
-  const decide = async (id: string, decision: string) => {
-    try { await api(`/workforce/approvals/${id}`, { method: "POST", body: JSON.stringify({ decision }) }); await refresh(); } catch (e: any) { setError(e.message); }
+  const [rejecting, setRejecting] = useState<string | null>(null);
+  const decide = async (id: string, decision: string, notes?: string) => {
+    setError("");
+    try { await api(`/workforce/approvals/${id}`, { method: "POST", body: JSON.stringify({ decision, notes }) }); setRejecting(null); await refresh(); } catch (e: any) { setError(e.message); }
   };
   return (
     <Card className="p-4">
@@ -422,8 +425,9 @@ function ApprovalsView({ approvals, refresh, setError }: any) {
             </div>
             <div className="flex gap-2">
               <Button size="sm" onClick={() => decide(a.id, "approved")}>Approve</Button>
-              <Button size="sm" variant="secondary" onClick={() => decide(a.id, "rejected")}>Reject</Button>
+              <Button size="sm" variant="secondary" onClick={() => setRejecting(a.id)}>Reject</Button>
             </div>
+            {rejecting === a.id && <div className="w-full"><ReasonForm label="Reason" busy={false} onCancel={() => setRejecting(null)} onSend={(reason) => void decide(a.id, "rejected", reason)} /></div>}
           </li>
         ))}
         {!approvals.length && <li className="py-6 text-center text-text-muted text-sm">No pending approvals.</li>}
@@ -444,6 +448,10 @@ function InvitationsView({ invitations, roles, staff, refresh, setNotice, setErr
       await refresh();
     } catch (e: any) { setError(e.message); }
   };
+  const resend = async (id: string) => {
+    setError("");
+    try { const d = await api(`/workforce/invitations/${id}/resend`, { method: "POST", body: "{}" }); setNotice(`A new link is being emailed to ${d.sentTo}. The old link stopped working.`); await refresh(); } catch (e: any) { setError(e.message); }
+  };
   const revoke = async (id: string) => { try { await api(`/workforce/invitations/${id}/revoke`, { method: "POST", body: "{}" }); await refresh(); } catch (e: any) { setError(e.message); } };
   return (
     <div className="space-y-4">
@@ -452,7 +460,7 @@ function InvitationsView({ invitations, roles, staff, refresh, setNotice, setErr
         <div className="flex flex-wrap gap-2">
           <Input placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} className="max-w-xs" />
           <select className="border border-border rounded-lg px-3 py-2 text-sm" value={roleCode} onChange={(e) => setRoleCode(e.target.value)}>
-            {roles.map((r: any) => <option key={r.code} value={r.code}>{r.display_name || r.name}</option>)}
+            {roles.filter((r: any) => !["parent", "guardian", "student"].includes(r.code)).map((r: any) => <option key={r.code} value={r.code}>{r.display_name || r.name}</option>)}
           </select>
           <select className="border border-border rounded-lg px-3 py-2 text-sm" value={staffId} onChange={(e) => setStaffId(e.target.value)}>
             <option value="">Link to staff (optional)</option>
@@ -469,7 +477,8 @@ function InvitationsView({ invitations, roles, staff, refresh, setNotice, setErr
               <span>{i.email} <span className="text-xs text-text-muted">· {i.role_code || "no role"} · expires {i.expires_at?.slice(0, 10)}</span></span>
               <span className="flex items-center gap-2">
                 <Badge tone={i.status === "accepted" ? "success" : i.status === "pending" ? "warning" : "neutral"}>{i.status}</Badge>
-                {i.status === "pending" && <button className="text-xs text-red-600" onClick={() => revoke(i.id)}>Revoke</button>}
+                {["pending", "expired"].includes(i.status) && <button className="text-xs font-medium text-brand" onClick={() => resend(i.id)}>Send again</button>}
+                {i.status === "pending" && <button className="text-xs text-red-600" onClick={() => revoke(i.id)}>Cancel</button>}
               </span>
             </li>
           ))}

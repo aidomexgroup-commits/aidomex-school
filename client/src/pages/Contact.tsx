@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Messages, ReplyForm, SafetyNotice } from "../components/Conversation";
+import { useAttachedFault } from "../components/Measuring";
 import { HiddenField } from "../components/LegalChecks";
 import SchoolFrame from "../components/SchoolFrame";
 import Button from "../components/ui/Button";
@@ -18,12 +19,13 @@ const field = "mt-1 w-full rounded-lg border border-border bg-white px-3 py-2 te
 export default function Contact() {
   const { user } = useAuth();
   const [form, setForm] = useState({ name: "", email: "", category: "question", subject: "", message: "", website: "" });
+  const fault = useAttachedFault();
   const [sent, setSent] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(""); setBusy(true);
-    try { setSent((await withHumanCheck((humanToken) => api("/public/support", { method: "POST", body: JSON.stringify({ ...form, humanToken }) }))).message); }
+    try { setSent((await withHumanCheck((humanToken) => api("/public/support", { method: "POST", body: JSON.stringify({ ...form, humanToken, fault: fault.value }) }))).message); fault.sent(); }
     catch (e) { setErr(friendlyError(e)); }
     finally { setBusy(false); }
   };
@@ -47,6 +49,7 @@ export default function Contact() {
               <textarea className={field} rows={5} minLength={2} maxLength={5000} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} required />
               <span className="mt-1 block text-xs font-normal text-text-muted">Never send passwords or codes. For a question about your child, contact the school.</span>
             </label>
+            {fault.field}
             <HiddenField value={form.website} onChange={(website) => setForm({ ...form, website })} />
             {err && <p role="alert" className="text-sm text-red-600">{err}</p>}
             <Button className="w-full" disabled={busy}>{busy ? "Sending…" : "Send"}</Button>

@@ -8,6 +8,7 @@ import { getScopeEnvelope, resolveRoleCode, roleMembershipRole } from "../lib/pe
 import { can as holds, classScope } from "../lib/access";
 import { auditGrantRefused, canGrantRole, missingPermissions } from "../lib/grants";
 import { endMembership, joinSchool } from "../lib/memberships";
+import { rateLimit } from "../lib/otp";
 import { computeStaffCompletion, parseCsv, randomToken, hashToken } from "../lib/workforce";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -589,7 +590,9 @@ app.post("/approvals/:id", async (c) => {
   const user = c.get("user")!;
   const r = await requirePermission("approvals.decide")(c); if (r) return r;
   const body = await c.req.json().catch(() => null) || {};
-  const decision = body.decision === "rejected" ? "rejected" : "approved";
+  if (!["approved", "rejected"].includes(body.decision)) return c.json({ error: "choose approved or rejected" }, 400);
+  const decision: string = body.decision;
+  if (decision === "rejected" && String(body.notes || "").trim().length < 5) return c.json({ error: "Please write a reason of at least 5 characters." }, 400);
   const approval = await first<any>(c.env.DB, "SELECT * FROM onboarding_approvals WHERE tenant_id = ? AND id = ?", [t.tenantId, c.req.param("id")]);
   if (!approval) return c.json({ error: "not found" }, 404);
   if (approval.status !== "pending") return c.json({ error: "already decided" }, 409);
@@ -634,6 +637,45 @@ app.get("/invitations", async (c) => {
   return c.json({ invitations: rows });
 });
 
+/** Gives the invitation a new single-use link, valid for 7 days, and emails it. The link before stops working. */
+async function sendInvitation(c: any, invite: { id: string; email: string; roleCode: string | null }): Promise<string> {
+  const t = c.get("tenant")!;
+  const user = c.get("user")!;
+  const token = randomToken();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  await run(c.env.DB, "UPDATE staff_invitations SET token_hash=?, expires_at=?, status='pending', invited_by=? WHERE tenant_id=? AND id=? AND status IN ('pending','expired')",
+    [await hashToken(token), expiresAt, user.id, t.tenantId, invite.id]);
+  const roleRow = invite.roleCode ? await first<any>(c.env.DB, "SELECT name FROM role_catalog WHERE code = ?", [invite.roleCode]) : null;
+  // The queue consumer builds the email. The body carries the link, so it is never logged.
+  await c.env.NOTIFICATIONS.send({
+    type: "staff_invitation", tenantId: t.tenantId, email: invite.email, invitationId: invite.id, expiresAt, token,
+    schoolName: t.name, inviterName: user.fullName, roleName: roleRow?.name || invite.roleCode || null,
+  });
+  return expiresAt;
+}
+
+app.post("/invitations/:id/resend", async (c) => {
+  const t = c.get("tenant")!;
+  const r = await requirePermission("invitations.manage")(c); if (r) return r;
+  const invite = await first<any>(c.env.DB, "SELECT id, staff_id, email, role_code, status FROM staff_invitations WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
+  if (!invite) return c.json({ error: "not found" }, 404);
+  if (!["pending", "expired"].includes(invite.status)) return c.json({ error: "This invitation was used or cancelled. Please create a new one." }, 409);
+  // An older invitation must not come back beside a newer one for the same person.
+  const newer = await first(c.env.DB, "SELECT id FROM staff_invitations WHERE tenant_id=? AND email=? AND status='pending' AND id<>?", [t.tenantId, invite.email, invite.id]);
+  if (newer) return c.json({ error: "There is a newer invitation for this address. Send that one again." }, 409);
+  const assigned = invite.staff_id
+    ? await all<any>(c.env.DB, "SELECT DISTINCT role_code FROM staff_role_assignments WHERE tenant_id=? AND staff_id=? AND status='active'", [t.tenantId, invite.staff_id])
+    : [];
+  for (const code of new Set([invite.role_code || "staff", ...assigned.map((a) => a.role_code)])) {
+    const refused = await refuseGrant(c, code, "staff_invitation", invite.id); if (refused) return refused;
+  }
+  const limit = await rateLimit(c.env.DB, `invitation:resend:${invite.id}`, 5, 24 * 60 * 60 * 1000);
+  if (!limit.allowed) return c.json({ error: "This invitation was sent many times today. Please try again tomorrow." }, 429);
+  const expiresAt = await sendInvitation(c, { id: invite.id, email: invite.email, roleCode: invite.role_code });
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "staff.invitation_resent", targetType: "staff_invitation", targetId: invite.id });
+  return c.json({ expiresAt, sentTo: invite.email });
+});
+
 app.post("/invitations", async (c) => {
   const t = c.get("tenant")!;
   const user = c.get("user")!;
@@ -641,6 +683,9 @@ app.post("/invitations", async (c) => {
   const body = await c.req.json().catch(() => null) || {};
   if (!body.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) return c.json({ error: "valid email required" }, 400);
   if (body.roleCode && !(await resolveRoleCode(c.env.DB, t.tenantId, body.roleCode))) return c.json({ error: "unknown role" }, 400);
+  if (body.roleCode && ["parent", "student"].includes(await roleMembershipRole(c.env.DB, t.tenantId, body.roleCode))) {
+    return c.json({ error: "Invitations are for staff. Parents ask for access on the school's page.", code: "not_a_staff_role" }, 400);
+  }
   const staff = body.staffId ? await first<any>(c.env.DB, "SELECT id, user_id FROM staff WHERE tenant_id = ? AND id = ?", [t.tenantId, body.staffId]) : null;
   if (body.staffId && !staff) return c.json({ error: "staff not found" }, 404);
   const assigned = staff
@@ -650,33 +695,18 @@ app.post("/invitations", async (c) => {
     const refused = await refuseGrant(c, code, "staff_invitation"); if (refused) return refused;
   }
   if (staff?.user_id) return c.json({ error: "this staff record already has an account" }, 409);
-  const token = randomToken();
   const id = newId("inv");
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const email = body.email.trim().toLowerCase();
+  // One open invitation for each address: a new one replaces the old link.
+  await run(c.env.DB, "UPDATE staff_invitations SET status='revoked' WHERE tenant_id=? AND email=? AND status='pending'", [t.tenantId, email]);
   await run(c.env.DB,
     "INSERT INTO staff_invitations (id, tenant_id, staff_id, email, phone, role_code, token_hash, expires_at, invited_by) VALUES (?,?,?,?,?,?,?,?,?)",
-    [id, t.tenantId, body.staffId || null, body.email.toLowerCase(), body.phone || null, body.roleCode || null, await hashToken(token), expiresAt, user.id]);
-
-  // The queue consumer builds and sends the invitation email. Its body carries
-  // the one-time token, so it is never logged.
-  const roleRow = body.roleCode
-    ? await first<any>(c.env.DB, "SELECT name FROM role_catalog WHERE code = ?", [body.roleCode])
-    : null;
-  await c.env.NOTIFICATIONS.send({
-    type: "staff_invitation",
-    tenantId: t.tenantId,
-    email: body.email.toLowerCase(),
-    invitationId: id,
-    expiresAt,
-    token,
-    schoolName: t.name,
-    inviterName: user.fullName,
-    roleName: roleRow?.name || body.roleCode || null,
-  });
+    [id, t.tenantId, body.staffId || null, email, body.phone || null, body.roleCode || null, "", new Date(0).toISOString(), user.id]);
+  const expiresAt = await sendInvitation(c, { id, email, roleCode: body.roleCode || null });
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "staff.invited", targetType: "staff_invitation", targetId: id, metadata: { role: body.roleCode || null, staffId: body.staffId || null } });
   // The link goes only to the invited address. Showing it here would let the
   // sender join as somebody else.
-  return c.json({ id, expiresAt, sentTo: body.email.toLowerCase() }, 201);
+  return c.json({ id, expiresAt, sentTo: email }, 201);
 });
 
 app.post("/invitations/:id/revoke", async (c) => {

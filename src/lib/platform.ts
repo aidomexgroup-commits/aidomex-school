@@ -13,10 +13,10 @@ export type PlatformRole = (typeof PLATFORM_ROLES)[number];
 
 /** A role holds exactly what is listed here. Anything else is refused. */
 const PERMISSIONS: Record<PlatformRole, readonly string[]> = {
-  owner: ["command.open", "schools.read", "schools.manage", "accounts.read", "accounts.moderate", "registrations.moderate", "tickets.manage", "staff.manage", "activity.read", "curriculum.manage", "legal.read"],
-  support: ["command.open", "schools.read", "accounts.read", "tickets.manage"],
+  owner: ["command.open", "schools.read", "schools.manage", "accounts.read", "accounts.moderate", "registrations.moderate", "tickets.manage", "monitoring.read", "staff.manage", "activity.read", "curriculum.manage", "legal.read"],
+  support: ["command.open", "schools.read", "accounts.read", "tickets.manage", "monitoring.read"],
   moderator: ["command.open", "schools.read", "accounts.read", "accounts.moderate", "registrations.moderate"],
-  monitoring: ["command.open"],
+  monitoring: ["command.open", "monitoring.read"],
 };
 
 export type Platform = { userId: string; role: PlatformRole; openedAt: number; expiresAt: string };
@@ -33,6 +33,7 @@ const COMMAND_MENU = [
   { to: "/command/appeals", label: "Appeals", permission: "accounts.moderate" },
   { to: "/command/listings", label: "Listings to approve", permission: "registrations.moderate" },
   { to: "/command/signups", label: "Sign-ups to check", permission: "registrations.moderate" },
+  { to: "/command/monitoring", label: "Monitoring", permission: "monitoring.read" },
   { to: "/command/staff", label: "Platform staff", permission: "staff.manage" },
   { to: "/command/support-settings", label: "Support settings", permission: "staff.manage" },
   { to: "/command/activity", label: "Activity", permission: "activity.read" },

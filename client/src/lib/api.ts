@@ -1,3 +1,5 @@
+import { watchedFetch } from "./faults";
+
 const BASE = "/api";
 
 export function getToken(): string | null {
@@ -32,7 +34,7 @@ export async function api(path: string, opts: RequestInit = {}) {
   if (tok) headers.Authorization = `Bearer ${tok}`;
   const tenant = getTenantSlug();
   if (tenant) headers["X-Tenant-Slug"] = tenant;
-  const res = await fetch(BASE + path, { ...opts, headers });
+  const res = await watchedFetch(BASE + path, { ...opts, headers });
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -73,7 +75,7 @@ export async function apiForm(path: string, form: FormData) {
   if (tok) headers.Authorization = `Bearer ${tok}`;
   const tenant = getTenantSlug();
   if (tenant) headers["X-Tenant-Slug"] = tenant;
-  const res = await fetch(BASE + path, { method: "POST", body: form, headers });
+  const res = await watchedFetch(BASE + path, { method: "POST", body: form, headers });
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -92,7 +94,7 @@ export async function apiBlob(path: string): Promise<Blob> {
   if (tok) headers.Authorization = `Bearer ${tok}`;
   const tenant = getTenantSlug();
   if (tenant) headers["X-Tenant-Slug"] = tenant;
-  const res = await fetch(BASE + path, { headers });
+  const res = await watchedFetch(BASE + path, { headers });
   if (!res.ok) throw new Error("Could not load media");
   return res.blob();
 }

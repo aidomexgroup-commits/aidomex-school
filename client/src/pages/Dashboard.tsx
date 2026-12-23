@@ -10,10 +10,12 @@ import Button from "../components/ui/Button";
 export default function Dashboard() {
   const { user, tenantSlug } = useAuth();
   const [students, setStudents] = useState<any[]>([]);
+  const [waiting, setWaiting] = useState(0);
   const [invoiceCount, setInvoiceCount] = useState<number>(0);
 
   useEffect(() => {
     api("/students").then(d => setStudents(d.students || [])).catch(()=>{});
+    api("/people/summary").then(d => setWaiting(d.waiting || 0)).catch(()=>{ /* not for this role */ });
     api("/fees/invoices").then(d => setInvoiceCount(d.invoices?.length || 0)).catch(()=>{});
   }, []);
 
@@ -23,6 +25,8 @@ export default function Dashboard() {
         <h1 className="text-2xl md:text-3xl font-bold text-brand">Welcome back, {user?.name}</h1>
         <p className="text-text-muted text-sm mt-1">{tenantSlug ? `Workspace: ${tenantSlug}` : "Platform workspace"}</p>
       </div>
+
+      {waiting > 0 && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{waiting === 1 ? "1 parent is" : `${waiting} parents are`} waiting for access to a child. <Link to="/people" className="font-semibold underline">Check now</Link></p>}
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Students" value={students.length} hint="Enrolled learners" icon={<Icon name="graduationCap" className="h-5 w-5" />} />

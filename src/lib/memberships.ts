@@ -28,12 +28,14 @@ export async function joinSchool(a: Actor & { role: string }): Promise<JoinResul
   const existing = await first<any>(a.env.DB, "SELECT id, role, status FROM memberships WHERE tenant_id = ? AND user_id = ?", [a.tenantId, a.userId]);
   const ts = now();
   if (!existing) {
-    await run(
+    const added = await run(
       a.env.DB,
       `INSERT INTO memberships (id, tenant_id, user_id, role, status, status_reason, status_changed_by, status_changed_at)
-       VALUES (?,?,?,?,'active',?,?,?)`,
+       VALUES (?,?,?,?,'active',?,?,?) ON CONFLICT DO NOTHING`,
       [newId("mem"), a.tenantId, a.userId, a.role, a.reason || null, a.actorUserId, ts],
     );
+    // Somebody added this person a moment ago: apply the rules for a member.
+    if (!added.meta?.changes) return joinSchool(a);
     await audit(a.env, { tenantId: a.tenantId, actorUserId: a.actorUserId, action: "membership.activated", targetType: "platform_user", targetId: a.userId, metadata: { role: a.role } });
     return { ok: true, role: a.role };
   }
@@ -64,6 +66,34 @@ export async function endMembership(a: Actor & { status: "suspended" | "revoked"
     [a.status, a.reason || null, a.actorUserId, now(), a.tenantId, a.userId],
   );
   if (!res.meta?.changes) return false;
-  await audit(a.env, { tenantId: a.tenantId, actorUserId: a.actorUserId, action: `membership.${a.status}`, targetType: "platform_user", targetId: a.userId });
+  await audit(a.env, { tenantId: a.tenantId, actorUserId: a.actorUserId, action: `membership.${a.status}`, targetType: "platform_user", targetId: a.userId, metadata: { reason: a.reason || null } });
   return true;
+}
+
+const HAS_CHILD = "EXISTS (SELECT 1 FROM guardians g WHERE g.tenant_id = memberships.tenant_id AND g.user_id = memberships.user_id AND g.link_status = 'approved')";
+
+/** A parent without an approved child waits outside, until the school approves one. */
+export async function pauseParent(a: Actor): Promise<void> {
+  const res = await run(
+    a.env.DB,
+    `UPDATE memberships SET status = 'pending', status_reason = 'no approved child', status_changed_by = ?, status_changed_at = ?
+      WHERE tenant_id = ? AND user_id = ? AND role = 'parent' AND status = 'active' AND NOT ${HAS_CHILD}`,
+    [a.actorUserId, now(), a.tenantId, a.userId],
+  );
+  if (res.meta?.changes) await audit(a.env, { tenantId: a.tenantId, actorUserId: a.actorUserId, action: "membership.pending", targetType: "platform_user", targetId: a.userId });
+}
+
+/** An administrator's decision to let somebody back in. `from` must still be the current status. */
+export async function restoreMembership(a: Actor & { from: string; role: string }): Promise<"active" | "pending" | null> {
+  const res = await run(
+    a.env.DB,
+    `UPDATE memberships SET role = ?1, status = CASE WHEN ?1 = 'parent' AND NOT ${HAS_CHILD} THEN 'pending' ELSE 'active' END,
+            status_reason = ?2, status_changed_by = ?3, status_changed_at = ?4
+      WHERE tenant_id = ?5 AND user_id = ?6 AND status = ?7`,
+    [a.role, a.reason || null, a.actorUserId, now(), a.tenantId, a.userId, a.from],
+  );
+  if (!res.meta?.changes) return null;
+  const row = await first<any>(a.env.DB, "SELECT status FROM memberships WHERE tenant_id = ? AND user_id = ?", [a.tenantId, a.userId]);
+  await audit(a.env, { tenantId: a.tenantId, actorUserId: a.actorUserId, action: "membership.restored", targetType: "platform_user", targetId: a.userId, metadata: { role: a.role, from: a.from, to: row?.status, reason: a.reason } });
+  return row?.status === "active" ? "active" : "pending";
 }

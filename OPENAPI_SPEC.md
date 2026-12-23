@@ -12,6 +12,10 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - POST /auth/invitation/accept (signed in with the invited email; single use). POST /auth/accept-invitation is retired and answers 410.
 - GET /access/menu (signed in; menu, role views and branding of the active school)
 - GET /access/schools (signed in; own active schools and roles)
+- GET /people/summary, /people/requests?status=pending|decided, /people/students?q=, /people/links?q= (guardians.write, whole school)
+- POST /people/requests/:id {decision: approve, studentId, reason} or {decision: reject, reason}; POST /people/links/:id {action: approve|remove, reason}
+- GET /people/members?q=, POST /people/members/:userId/status {action: suspend|revoke|restore, asParent?, reason} (roles.manage, whole school)
+- GET, POST /people/members/:userId/classes {classId, subjectId, replace?, reason}, POST /people/members/:userId/classes/:id/remove {reason}
 - GET, POST /access/parent-requests (signed in; the reply never says whether the child exists)
 - GET /auth/me
 
@@ -74,7 +78,7 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - POST/DELETE /workforce/staff/:id/roles[/:assignmentId], POST /workforce/staff/:id/qualifications
 - POST /workforce/staff/:id/documents, GET /workforce/documents/:id, POST /workforce/documents/:id/verify
 - GET /workforce/approvals, POST /workforce/approvals/:id
-- GET/POST /workforce/invitations, POST /workforce/invitations/:id/revoke
+- GET/POST /workforce/invitations, POST /workforce/invitations/:id/revoke, POST /workforce/invitations/:id/resend (new link, the old one stops)
 - POST /workforce/import, POST /workforce/staff/:id/transfer, POST /workforce/staff/:id/exit
 - GET /workforce/dashboard
 
@@ -92,6 +96,8 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - GET /command/users?q= (3 letters or more), GET /command/users/:id, GET /command/schools?q=&offset=, GET /command/schools/:id (owner, support, moderator)
 - POST /command/users/:id/actions and /command/schools/:id/actions `{action, reason}`: warn, limit, suspend, reinstate, sign_out; schools also listing_hidden (owner, moderator). Suspending a school answers 202 `waiting` until an owner confirms with POST /command/requests/:id; a sole owner decides alone.
 - GET /command/appeals, POST /command/appeals/:id `{decision: accept|refuse, answer}` by somebody who was not involved
+- GET /command/overview (all platform roles; only the parts the role may see)
+- GET /command/monitoring?range=24h|7d|30d, GET /command/monitoring/errors/:ref (owner, support, monitoring); GET, PUT /command/monitoring/settings (owner)
 - All of these need a platform role, two-step sign-in and an open command center session.
 
 ## Admissions
@@ -110,3 +116,8 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - GET /account/notices, POST /account/notices/:id/seen: what staff decided about the caller or a school they manage.
 - POST /public/appeals/open, POST /public/appeals (`key` from the emailed link, one appeal for each action). Works without signing in.
 - A limited account or school gets 403 `account_limited` or `school_limited` for every change except support, appeals, two-step and legal acceptance. A suspended account gets 401, a suspended school 403 `school_unavailable`.
+
+## Monitoring
+- GET /public/rum: whether measuring is on and the sample. POST /public/rum: measurements from people who agreed; always 204.
+- Every API answer carries `X-Route`, the route pattern without ids.
+- POST /support/tickets and /public/support accept `fault`, the technical details of the last error.

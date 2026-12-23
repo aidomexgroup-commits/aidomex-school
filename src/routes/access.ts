@@ -69,6 +69,20 @@ app.get("/schools", async (c) => {
   });
 });
 
+/** At most one email a day for each school, whatever the number of requests. */
+async function tellAdministrators(env: Env, school: { id: string; name: string }) {
+  if (!(await rateLimit(env.DB, `parent-request:mail:${school.id}`, 1, 24 * 60 * 60 * 1000)).allowed) return;
+  const admins = await all<any>(
+    env.DB,
+    "SELECT u.email FROM memberships m JOIN platform_users u ON u.id = m.user_id WHERE m.tenant_id = ? AND m.role IN ('owner','admin') AND m.status = 'active' AND u.status = 'active' LIMIT 5",
+    [school.id],
+  );
+  for (const { email } of admins) {
+    try { await env.NOTIFICATIONS.send({ type: "access_update", to: email, kind: "request_waiting", schoolName: school.name, path: "/people" }); }
+    catch (error: any) { console.error("access email not queued", { kind: "request_waiting", name: error?.name || "unknown" }); }
+  }
+}
+
 const parentRequestSchema = z.object({
   schoolSlug: z.string().trim().min(1).max(63),
   childReference: z.string().trim().min(2).max(60),
@@ -105,7 +119,7 @@ app.post("/parent-requests", async (c) => {
     if (!legal.ok) return c.json({ error: legal.error, code: "LEGAL_ACCEPTANCE_REQUIRED", missing: legal.missing }, 400);
     accepted = legal.accepted;
   }
-  const school = await first<any>(c.env.DB, "SELECT id, status FROM tenants WHERE slug = ?", [d.schoolSlug]);
+  const school = await first<any>(c.env.DB, "SELECT id, name, status FROM tenants WHERE slug = ?", [d.schoolSlug]);
   if (!school || schoolIsClosed(school.status)) return c.json({ error: "school not found" }, 404);
   if (accepted.length) {
     await recordLegalAcceptance(c.env.DB, { userId: user.id, tenantId: null, documents: accepted, method: "parent_access_request", sessionId: c.get("sessionId") || null });
@@ -120,6 +134,7 @@ app.post("/parent-requests", async (c) => {
   );
   if (saved.meta?.changes) {
     await audit(c.env, { tenantId: school.id, actorUserId: user.id, action: "parent_access.requested", targetType: "parent_access_request", targetId: id });
+    await tellAdministrators(c.env, school);
   }
   return c.json({ ok: true, message: "Your request was sent. The school will check it and decide." }, 202);
 });
@@ -128,7 +143,8 @@ app.post("/parent-requests", async (c) => {
 app.get("/parent-requests", async (c) => {
   const rows = await all<any>(
     c.env.DB,
-    `SELECT r.id, t.slug AS schoolSlug, t.name AS schoolName, r.child_reference AS childReference, r.child_name AS childName, r.status, r.created_at AS createdAt
+    `SELECT r.id, t.slug AS schoolSlug, t.name AS schoolName, r.child_reference AS childReference, r.child_name AS childName, r.created_at AS createdAt,
+            CASE WHEN r.status = 'approved' AND NOT EXISTS (SELECT 1 FROM guardians g WHERE g.id = r.guardian_id AND g.link_status = 'approved') THEN 'ended' ELSE r.status END AS status
        FROM parent_access_requests r JOIN tenants t ON t.id = r.tenant_id
       WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 50`,
     [c.get("user")!.id],

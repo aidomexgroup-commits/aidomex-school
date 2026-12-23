@@ -16,6 +16,7 @@ import RegisterParent from "./pages/RegisterParent";
 import OnboardingWizard from "./pages/OnboardingWizard";
 import InstitutionSetup from "./pages/InstitutionSetup";
 import Workforce from "./pages/Workforce";
+import People from "./pages/People";
 import AcceptInvitation from "./pages/AcceptInvitation";
 import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
@@ -87,6 +88,7 @@ export default function App() {
         <Route path="/institution-setup" element={<InstitutionSetup />} />
         <Route path="/institution" element={<InstitutionSetup />} />
         <Route path="/workforce" element={<Workforce />} />
+        <Route path="/people" element={<People />} />
         <Route path="/academics" element={<Academics />} />
         <Route path="/operations" element={<Operations />} />
         <Route path="/finance" element={<Finance />} />

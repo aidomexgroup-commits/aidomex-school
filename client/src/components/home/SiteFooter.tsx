@@ -5,7 +5,7 @@ const legalLinks: [string, string][] = [
   ["Data Processing Agreement", "/legal/dpa"],
   ["Acceptable Use Policy", "/legal/acceptable_use"],
   ["Child Data Protection Notice", "/legal/child_data"],
-  ["Cookie Policy", "/legal/cookie"],
+  ["Cookie Policy and privacy choices", "/legal/cookie"],
   ["Support Policy", "/legal/support"],
 ];
 

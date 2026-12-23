@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { MeasuringChoice } from "../components/Measuring";
 
 const DOCS = [
   { id: "terms", title: "Terms and Conditions" },
@@ -114,6 +115,7 @@ export default function LegalPage() {
             <p className="text-red-600">{err}</p>
           ) : (
             <>
+              {docId === "cookie" && <MeasuringChoice />}
               <div className="space-y-4">{renderMarkdown(content)}</div>
               <div className="mt-8 border-t border-border pt-4 text-sm">
                 <a href={`/legal/${current?.id}.md`} download className="text-brand hover:underline">Download this document (.md)</a>

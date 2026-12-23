@@ -8,6 +8,7 @@ import LegalAcceptanceGate from "../LegalAcceptanceGate";
 import NoSchool from "../NoSchool";
 import Notices from "../Notices";
 import { signInPath } from "../../lib/nextPath";
+import { hold } from "../../lib/measureChoice";
 
 type NavEntry = { to: string; label: string; icon: IconName };
 
@@ -96,6 +97,10 @@ export default function AppShell() {
     }).catch(() => { if (active) setMenuError(true); });
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [tenantSlug, user?.id]);
+
+  // Students are never measured, and nobody is before the role is known.
+  const measureHold = !workspace ? "unknown" : workspace.views.some((v) => v.role === "student") ? "student" : null;
+  useEffect(() => { hold(measureHold); }, [measureHold]);
 
   const branding = {
     primaryColor: workspace?.school?.primaryColor || "#092C70",

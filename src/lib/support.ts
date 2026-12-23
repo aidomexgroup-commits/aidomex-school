@@ -21,7 +21,7 @@ export const ticketById = (db: D1Database, id: string) => first<Ticket>(db, "SEL
 export type NewTicket = {
   subject: string; category: string; priority: string; body: string;
   userId?: string | null; visitorName?: string | null; visitorEmail?: string | null;
-  tenantId?: string | null; share?: boolean; openedFrom?: string | null;
+  tenantId?: string | null; share?: boolean; openedFrom?: string | null; errorRef?: string | null;
 };
 
 export async function createTicket(env: Env, t: NewTicket): Promise<{ id: string; number: number; messageId: string }> {
@@ -29,10 +29,10 @@ export async function createTicket(env: Env, t: NewTicket): Promise<{ id: string
   const safety = t.category === "child_safety";
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO support_tickets (id, number, subject, category, priority, user_id, visitor_name, visitor_email, tenant_id, shared_with_school, opened_from, waiting_since, created_at, updated_at)
-       SELECT ?, COALESCE(MAX(number), 1000) + 1, ?,?,?,?,?,?,?,?,?,?,?,? FROM support_tickets`,
+      `INSERT INTO support_tickets (id, number, subject, category, priority, user_id, visitor_name, visitor_email, tenant_id, shared_with_school, opened_from, error_ref, waiting_since, created_at, updated_at)
+       SELECT ?, COALESCE(MAX(number), 1000) + 1, ?,?,?,?,?,?,?,?,?,?,?,?,? FROM support_tickets`,
     ).bind(id, t.subject, t.category, safety ? "urgent" : t.priority, t.userId || null, t.visitorName || null, t.visitorEmail || null,
-      t.tenantId || null, t.share && t.tenantId && !safety ? 1 : 0, t.openedFrom || null, ts, ts, ts),
+      t.tenantId || null, t.share && t.tenantId && !safety ? 1 : 0, t.openedFrom || null, t.errorRef || null, ts, ts, ts),
     env.DB.prepare("INSERT INTO support_messages (id, ticket_id, author_id, body, created_at) VALUES (?,?,?,?,?)").bind(messageId, id, t.userId || null, t.body, ts),
   ]);
   const row = await first<any>(env.DB, "SELECT number FROM support_tickets WHERE id = ?", [id]);

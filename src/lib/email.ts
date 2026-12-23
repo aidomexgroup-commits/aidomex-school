@@ -268,6 +268,34 @@ export async function sendAccountNotice(env: Env, opts: { to: string; about: str
   });
 }
 
+const ACCESS_TEXT: Record<string, (school: string) => [heading: string, body: string, button: string]> = {
+  request_waiting: (s) => ["A parent is waiting", `At least one parent asked ${s} for access to a child. Please check the request and decide.`, "Open the requests"],
+  parent_approved: (s) => ["Your request was approved", `${s} connected your account to your child. You can sign in now.`, "Sign in"],
+  parent_declined: (s) => ["Your request was not approved", `${s} did not approve a request for parent access. Please check the details and send a new one, or ask the school.`, "Open your requests"],
+  parent_removed: (s) => ["A child was removed from your account", `${s} ended the connection between your account and a child. Please ask the school if you have questions.`, "Sign in"],
+  suspended: (s) => ["Your access was paused", `${s} paused your access to its workspace. Please ask the school if you have questions.`, "Get help"],
+  revoked: (s) => ["Your access ended", `${s} ended your access to its workspace. Please ask the school if you have questions.`, "Get help"],
+  restored: (s) => ["Your access is back", `${s} opened your access to its workspace again.`, "Sign in"],
+};
+/** A decision of a school about access. It names no child and gives no reason. */
+export async function sendAccessUpdate(env: Env, opts: { to: string; kind: string; schoolName: string; url: string }): Promise<EmailResult> {
+  const [heading, body, button] = ACCESS_TEXT[opts.kind](opts.schoolName);
+  const bodyHtml = `<p style="margin:0 0 20px 0">${escapeHtml(body)}</p>
+        <p style="margin:0 0 20px 0"><a href="${escapeHtml(opts.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">${button}</a></p>`;
+  return deliver(env, { to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: heading, html: buildLayout({ heading, bodyHtml, preheader: heading }), text: `${heading}\n\n${body}\n\n${opts.url}` });
+}
+
+const MEASURE_TEXT: Record<string, [name: string, unit: string]> = {
+  lcp: ["Pages show their main content slowly", "ms"], inp: ["Pages react slowly", "ms"], errors: ["Many people meet errors", "%"], api: ["Many requests fail", "%"],
+};
+export async function sendMonitorAlert(env: Env, opts: { to: string; measure: string; value: number; max: number; views: number; url: string }): Promise<EmailResult> {
+  const [heading, unit] = MEASURE_TEXT[opts.measure] || MEASURE_TEXT.errors;
+  const body = `In the last hour the value was ${Number(opts.value)} ${unit}. Your limit is ${Number(opts.max)} ${unit}. This is based on ${Number(opts.views)} measured page views.`;
+  const bodyHtml = `<p style="margin:0 0 20px 0">${escapeHtml(body)}</p>
+        <p style="margin:0 0 20px 0"><a href="${escapeHtml(opts.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">Open monitoring</a></p>`;
+  return deliver(env, { to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: `BigSchools alert: ${heading}`, html: buildLayout({ heading, bodyHtml, preheader: body }), text: `${heading}\n\n${body}\n\n${opts.url}` });
+}
+
 /** Strips header-breaking characters so user input can never inject headers. */
 export function sanitizeHeader(value: string, max = 300): string {
   return (value || "").replace(/[\r\n\t]+/g, " ").slice(0, max);

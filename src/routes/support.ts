@@ -4,6 +4,8 @@ import type { Env, AppVariables } from "../types";
 import { all, first, now, run } from "../lib/db";
 import { audit } from "../lib/audit";
 import { refuseBots } from "../lib/bot-check";
+import { faultSchema, store } from "../lib/monitoring";
+import { countryOf } from "./monitoring";
 import { clientIp, hashIdentifier, normalizeEmail, rateLimit } from "../lib/otp";
 import {
   CATEGORIES, addPersonMessage, conversation, createTicket, notifyRequester, saveFile, sendFile, ticketById, ticketForPerson, ticketFromKey, type Ticket,
@@ -20,8 +22,16 @@ async function tooMany(c: any, key: string, max: number, windowMs: number): Prom
   return c.json({ error: "too many attempts", retryAfter: limit.retryAfterSeconds }, 429);
 }
 
+/** Saves the error that the person attached. A wrong one is left out: the message matters more. */
+async function attachedError(c: any, fault: unknown): Promise<string | null> {
+  const parsed = faultSchema.safeParse(fault);
+  if (!parsed.success) return null;
+  await store(c.env, { ...parsed.data, visitor: null }, [parsed.data.event], countryOf(c), true);
+  return parsed.data.event.ref;
+}
+
 const text = z.string().trim().min(2).max(5000);
-const base = { subject: z.string().trim().min(3).max(150), category: z.enum(CATEGORIES), message: text };
+const base = { subject: z.string().trim().min(3).max(150), category: z.enum(CATEGORIES), message: text, fault: z.unknown().optional() };
 
 // ---------- Signed-in people ----------
 
@@ -67,7 +77,7 @@ app.post("/tickets", async (c) => {
   // The school is the active one, and only for an active member of it.
   const tenantId = d.aboutSchool && c.get("access") ? c.get("tenant")!.tenantId : null;
   const made = await createTicket(c.env, {
-    ...d, body: d.message, userId: user.id, tenantId, share: d.shareWithSchool, openedFrom: /^\/[a-z-]{1,40}/.exec(d.from || "")?.[0],
+    ...d, body: d.message, userId: user.id, tenantId, share: d.shareWithSchool, errorRef: await attachedError(c, d.fault), openedFrom: /^\/[a-z-]{1,40}/.exec(d.from || "")?.[0],
   });
   // Not in the school's own audit log: that would show tickets nobody shared.
   await audit(c.env, { tenantId: null, actorUserId: user.id, action: "support.ticket_opened", targetType: "support_ticket", targetId: made.id });
@@ -173,7 +183,7 @@ visitorSupport.post("/", async (c) => {
   const reply = { ok: true, message: "We received your message. We sent a link to your email address, where you can read our answer." };
   // A simple bot filled in the hidden field. It gets the same reply.
   if (d.website && d.category !== "child_safety") return c.json(reply, 202);
-  const made = await createTicket(c.env, { ...d, priority: "normal", body: d.message, visitorName: d.name, visitorEmail: email });
+  const made = await createTicket(c.env, { ...d, priority: "normal", body: d.message, errorRef: await attachedError(c, d.fault), visitorName: d.name, visitorEmail: email });
   await notifyRequester(c.env, (await ticketById(c.env.DB, made.id))!, "received");
   return c.json(reply, 202);
 });

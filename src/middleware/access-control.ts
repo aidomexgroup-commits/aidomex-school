@@ -117,6 +117,8 @@ export async function accessControl(c: Ctx, next: any) {
   const found = findRule(c);
   if (!found) return c.json({ error: "not found" }, 404);
   const { key, rule } = found;
+  // The pattern, never the address, so the browser can report a slow or failed request without ids.
+  c.header("X-Route", key);
   if (!rule) {
     console.error("route without an access rule", { route: key });
     return c.json({ error: "forbidden" }, 403);

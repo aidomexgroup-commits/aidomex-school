@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { FilePicker, Messages, ReplyForm, SafetyNotice } from "../components/Conversation";
+import { useAttachedFault } from "../components/Measuring";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
@@ -70,13 +71,15 @@ export default function Support() {
 function NewTicket({ from, inSchool, schoolName, onCancel, onSent }: { from: string; inSchool: boolean; schoolName?: string; onCancel: () => void; onSent: (id: string, warning: string) => void }) {
   const [form, setForm] = useState({ subject: "", category: "fault", priority: "normal", message: "", aboutSchool: inSchool, shareWithSchool: false });
   const [files, setFiles] = useState<File[]>([]);
+  const fault = useAttachedFault();
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const safety = form.category === "child_safety";
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(""); setBusy(true);
     try {
-      const made = await api("/support/tickets", { method: "POST", body: JSON.stringify({ ...form, shareWithSchool: form.aboutSchool && form.shareWithSchool && !safety, from }) });
+      const made = await api("/support/tickets", { method: "POST", body: JSON.stringify({ ...form, shareWithSchool: form.aboutSchool && form.shareWithSchool && !safety, from, fault: fault.value }) });
+      fault.sent();
       onSent(made.id, await sendFiles(`/support/tickets/${made.id}/files`, made.messageId, files));
     } catch (e) { setErr(friendlyError(e)); setBusy(false); }
   };
@@ -98,6 +101,7 @@ function NewTicket({ from, inSchool, schoolName, onCancel, onSent }: { from: str
           <span className="mt-1 block text-xs font-normal text-text-muted">{safety ? "Tell us what you know." : "Never send passwords or codes. Leave out students' names and marks."}</span>
         </label>
         <FilePicker files={files} onChange={setFiles} />
+        {fault.field}
         {inSchool && (
           <div className="space-y-2 text-sm text-text">
             <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={form.aboutSchool} onChange={(e) => setForm({ ...form, aboutSchool: e.target.checked })} />This is about {schoolName || "my current school"}</label>

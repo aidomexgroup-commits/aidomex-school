@@ -331,11 +331,9 @@ app.post("/signups/:id", async (c) => {
 
 // ---------- Activity ----------
 
-app.get("/activity", async (c) => {
-  // Several actions can share one second, so the id is part of the position.
-  const [before, beforeId = ""] = (c.req.query("before") || "9999").split("|");
+export async function recentActivity(db: D1Database, before: string, beforeId: string, size: number) {
   const rows = await all<any>(
-    c.env.DB,
+    db,
     `SELECT l.id, l.action, l.target_type AS targetType, l.target_id AS targetId, l.metadata_json, l.created_at AS createdAt,
             a.full_name AS actorName, tu.full_name AS targetName, tt.name AS schoolName
        FROM audit_logs l
@@ -343,18 +341,24 @@ app.get("/activity", async (c) => {
        LEFT JOIN platform_users tu ON l.target_type = 'platform_user' AND tu.id = l.target_id
        LEFT JOIN tenants tt ON l.target_type = 'tenant' AND tt.id = l.target_id
       WHERE (l.action LIKE 'command.%' OR l.action LIKE 'platform.%') AND (l.created_at < ? OR (l.created_at = ? AND l.id < ?))
-      ORDER BY l.created_at DESC, l.id DESC LIMIT 51`,
+      ORDER BY l.created_at DESC, l.id DESC LIMIT ${size + 1}`,
     [before, before, beforeId],
   );
-  const page = rows.slice(0, 50);
-  return c.json({
+  const page = rows.slice(0, size);
+  return {
     activity: page.map(({ metadata_json, ...r }) => {
       let details: any = {};
       try { details = JSON.parse(metadata_json || "{}"); } catch { /* shown without details */ }
       return { ...r, actorName: r.actorName || "One-time command", details };
     }),
-    nextBefore: rows.length > 50 ? `${page[page.length - 1].createdAt}|${page[page.length - 1].id}` : null,
-  });
+    nextBefore: rows.length > size ? `${page[page.length - 1].createdAt}|${page[page.length - 1].id}` : null,
+  };
+}
+
+app.get("/activity", async (c) => {
+  // Several actions can share one second, so the id is part of the position.
+  const [before, beforeId = ""] = (c.req.query("before") || "9999").split("|");
+  return c.json(await recentActivity(c.env.DB, before, beforeId, 50));
 });
 
 export default app;

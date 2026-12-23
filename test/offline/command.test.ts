@@ -89,7 +89,7 @@ describe("who may enter", () => {
         expect((await call(p, r.method, r.path, {})).status, `${role} ${r.key}`).toBe(expected);
       }
     }
-    expect(may.monitoring).toEqual(["/command/me"]);
+    expect(may.monitoring).toEqual(["/command/me", "/command/overview", "/command/monitoring"]);
     expect(may.moderator).toEqual(expect.arrayContaining(["/platform/tenants", "/command/listings", "/command/signups"]));
     expect(may.support).not.toContain("/command/listings");
     expect(may.support).toContain("/command/tickets");

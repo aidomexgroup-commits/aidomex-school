@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
+import { pauseParent } from "../lib/memberships";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 
@@ -49,9 +50,11 @@ app.post("/", async (c) => {
 app.delete("/:id", async (c) => {
   const t = c.get("tenant")!;
   const r = requireRole("owner","admin")(c); if (r) return r;
+  const link = await first<any>(c.env.DB, "SELECT user_id FROM guardians WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
   const res = await run(c.env.DB, "DELETE FROM guardians WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
   if (!res.meta?.changes) return c.json({ error: "not found" }, 404);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "guardian.deleted", targetType: "guardian", targetId: c.req.param("id") });
+  if (link?.user_id) await pauseParent({ env: c.env, tenantId: t.tenantId, userId: link.user_id, actorUserId: c.get("user")!.id });
   return c.json({ ok: true });
 });
 

@@ -3,7 +3,7 @@ import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
 import { accessControl } from "./middleware/access-control";
-import { sendDepartmentEmail, sendInvitationEmail, sendAccountNotice, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
+import { sendDepartmentEmail, sendInvitationEmail, sendAccessUpdate, sendAccountNotice, sendMonitorAlert, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
 import { all, first } from "./lib/db";
 import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
@@ -18,6 +18,10 @@ import paymentRoutes from "./routes/payments";
 import commandRoutes from "./routes/command";
 import commandTicketRoutes from "./routes/command_tickets";
 import moderationRoutes, { accountNotices, appeals } from "./routes/moderation";
+import monitoringRoutes, { publicRum } from "./routes/monitoring";
+import { checkLimits, deleteOld } from "./lib/monitoring";
+import overviewRoutes from "./routes/command_overview";
+import peopleRoutes from "./routes/people";
 import supportRoutes, { visitorSupport } from "./routes/support";
 import { loadPlatform } from "./lib/platform";
 import platformRoutes from "./routes/platform";
@@ -81,6 +85,10 @@ app.route("/api/public/support", visitorSupport);
 app.route("/api/command", moderationRoutes);
 app.route("/api/account", accountNotices);
 app.route("/api/public/appeals", appeals);
+app.route("/api/public/rum", publicRum);
+app.route("/api/people", peopleRoutes);
+app.route("/api/command", monitoringRoutes);
+app.route("/api/command", overviewRoutes);
 app.route("/api/admissions", admissionRoutes);
 app.route("/api/curriculum", curriculumRoutes);
 app.route("/api/portal", portalRoutes);
@@ -255,6 +263,12 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
         expiresAt: body.expiresAt,
       });
       return;
+    case "monitor_alert":
+      await sendMonitorAlert(env, { to: body.to, measure: body.measure, value: body.value, max: body.max, views: body.views, url: `${appUrl(env)}/command/monitoring` });
+      return;
+    case "access_update":
+      await sendAccessUpdate(env, { to: body.to, kind: body.kind, schoolName: body.schoolName, url: `${appUrl(env)}${body.path}` });
+      return;
     case "account_notice":
       await sendAccountNotice(env, { to: body.to, about: body.about, kind: body.kind, url: `${appUrl(env)}${body.path}` });
       return;
@@ -309,6 +323,12 @@ export default {
       } catch {
         /* ignore */
       }
+    }
+  },
+  /** Every 10 minutes: compare the last hour with the limits, and delete old measurements. */
+  async scheduled(_event: unknown, env: Env) {
+    for (const [name, job] of [["check limits", checkLimits], ["delete old measurements", deleteOld]] as const) {
+      try { await job(env); } catch (error: any) { console.error("scheduled work failed", { name, reason: error?.name || "unknown" }); }
     }
   },
   async queue(batch: MessageBatch<any>, env: Env) {

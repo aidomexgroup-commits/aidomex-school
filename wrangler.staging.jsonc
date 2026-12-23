@@ -23,6 +23,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Checks the monitoring limits and deletes old measurements.
+  "triggers": { "crons": ["*/10 * * * *"] },
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "aidomex-staging-files" }
   ],

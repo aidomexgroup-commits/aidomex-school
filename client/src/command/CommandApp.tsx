@@ -3,11 +3,13 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-r
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../lib/api";
 import CommandSignIn from "./CommandSignIn";
-import { Activity, Start } from "./pages";
+import { Activity } from "./pages";
+import Start from "./Start";
 import { Appeals, Schools, Users } from "./Accounts";
 import Staff from "./Staff";
 import { Listings, Signups } from "./Registrations";
 import { SupportSettings, Tickets } from "./Tickets";
+import { Monitoring } from "./Monitoring";
 import { PLATFORM_ROLE_NAMES, type Me } from "./shared";
 
 
@@ -91,6 +93,7 @@ function Shell() {
             <Route path="support-settings" element={<SupportSettings />} />
             <Route path="listings" element={<Listings />} />
             <Route path="signups" element={<Signups />} />
+            <Route path="monitoring" element={<Monitoring me={me} />} />
             <Route path="staff" element={<Staff me={me} />} />
             <Route path="activity" element={<Activity />} />
           </Routes>

@@ -24,11 +24,17 @@ cd client && npm run dev
 The old seeded administrator has no special access and its published password no longer works.
 
 ## Registration
+- Monitoring in `/command/monitoring` is off until an owner turns it on. Change the policy texts first: `docs/command/monitoring-policy-texts.md`. A cron job every 10 minutes checks the limits and deletes measurements older than 30 days.
 - Staff warn, limit, suspend and reinstate accounts and schools in `/command/users` and `/command/schools`. Suspending a school needs an owner as second person (a sole owner decides alone). Appeals go to somebody who was not involved, so have at least one more owner or moderator.
 - `/support` holds the tickets of signed-in people, `/contact` is the form for visitors, and staff answer in `/command/tickets`. After deploying, name the people who may open child-safety reports in `/command/support-settings`; until then nobody can.
 - `/register` (school) and `/register/parent` confirm the email with a code and open at once. Staff join by invitation.
 - A school's public page stays hidden until a moderator approves it in `/command/listings`. Unusual sign-ups appear in `/command/signups`; they are never blocked automatically.
 - Bot check: set the variable `TURNSTILE_SITE_KEY` and the secret `TURNSTILE_SECRET` (Cloudflare Turnstile). Without both it is off and only rate limits apply.
+
+## Access to a school
+- Parents ask on the school's page. An owner or administrator decides in `/people`, picks the child and writes how they checked. Removing the last child closes the parent's access.
+- Staff join only by invitation (single use, 7 days, one address). Pausing or ending access works at the next request, and one active administrator always stays.
+- Reports: `docs/command/report.md` (tests, deployment, backup and undo).
 
 ## Key endpoints
 - POST /api/auth/register-school
