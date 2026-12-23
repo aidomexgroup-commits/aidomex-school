@@ -13,9 +13,9 @@ export type PlatformRole = (typeof PLATFORM_ROLES)[number];
 
 /** A role holds exactly what is listed here. Anything else is refused. */
 const PERMISSIONS: Record<PlatformRole, readonly string[]> = {
-  owner: ["command.open", "schools.read", "schools.manage", "registrations.moderate", "tickets.manage", "staff.manage", "activity.read", "curriculum.manage", "legal.read"],
-  support: ["command.open", "schools.read", "tickets.manage"],
-  moderator: ["command.open", "schools.read", "registrations.moderate"],
+  owner: ["command.open", "schools.read", "schools.manage", "accounts.read", "accounts.moderate", "registrations.moderate", "tickets.manage", "staff.manage", "activity.read", "curriculum.manage", "legal.read"],
+  support: ["command.open", "schools.read", "accounts.read", "tickets.manage"],
+  moderator: ["command.open", "schools.read", "accounts.read", "accounts.moderate", "registrations.moderate"],
   monitoring: ["command.open"],
 };
 
@@ -28,7 +28,9 @@ export function platformCan(platform: Platform | null, permission: string): bool
 const COMMAND_MENU = [
   { to: "/command", label: "Start", permission: "command.open" },
   { to: "/command/tickets", label: "Tickets", permission: "tickets.manage" },
-  { to: "/command/schools", label: "Schools", permission: "schools.read" },
+  { to: "/command/users", label: "Users", permission: "accounts.read" },
+  { to: "/command/schools", label: "Schools", permission: "accounts.read" },
+  { to: "/command/appeals", label: "Appeals", permission: "accounts.moderate" },
   { to: "/command/listings", label: "Listings to approve", permission: "registrations.moderate" },
   { to: "/command/signups", label: "Sign-ups to check", permission: "registrations.moderate" },
   { to: "/command/staff", label: "Platform staff", permission: "staff.manage" },

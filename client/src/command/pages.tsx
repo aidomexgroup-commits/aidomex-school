@@ -39,30 +39,6 @@ export function Start({ me }: { me: Me }) {
   );
 }
 
-export function Schools() {
-  const { data, error, reload } = useLoad<{ tenants: any[] }>("/platform/tenants");
-  return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold text-text">Schools</h1>
-      {!data ? <LoadState error={error} onRetry={() => void reload()} /> : data.tenants.length === 0 ? <p className="text-sm text-text-muted">No schools are registered.</p> : (
-        <Card className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-muted text-text-muted"><tr>{["Name", "Address", "Status", "Plan", "Public page", "Registered"].map((h) => <th key={h} className="p-3 font-medium">{h}</th>)}</tr></thead>
-            <tbody>
-              {data.tenants.map((t) => (
-                <tr key={t.id} className="border-t border-border">
-                  <td className="p-3 font-medium">{t.name}</td><td className="p-3">{t.slug}</td><td className="p-3">{t.status}</td>
-                  <td className="p-3">{t.plan_name || "None"}</td><td className="p-3">{t.is_public_listing ? "Listed" : "Hidden"}</td><td className="whitespace-nowrap p-3">{when(t.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-    </div>
-  );
-}
-
 const ACTIONS: Record<string, string> = {
   "command.signed_in": "opened the command center",
   "command.sign_in_refused": "was refused at the command center",
@@ -82,6 +58,20 @@ const ACTIONS: Record<string, string> = {
   "command.reply_times_changed": "changed the answer times",
   "command.safety_reader_added": "allowed child-safety reports for",
   "command.safety_reader_removed": "removed child-safety reports from",
+  "command.user_warn": "warned",
+  "command.user_limit": "limited",
+  "command.user_suspend": "suspended",
+  "command.user_reinstate": "reinstated",
+  "command.user_sign_out": "signed out everywhere",
+  "command.school_warn": "warned the school",
+  "command.school_limit": "limited the school",
+  "command.school_suspend": "suspended the school",
+  "command.school_reinstate": "reinstated the school",
+  "command.school_sign_out": "signed everybody out at",
+  "command.school_suspend_requested": "asked to suspend the school",
+  "command.school_suspend_refused": "refused or took back the suspension of",
+  "command.appeal_accepted": "accepted the appeal of",
+  "command.appeal_refused": "refused the appeal of",
   "platform.tenant_status_changed": "changed the status of",
   "platform.email_slug_assigned": "changed the email name of",
 };

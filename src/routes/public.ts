@@ -10,7 +10,7 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 async function findPublicTenant(c: any, slug: string) {
   return first<any>(
     c.env.DB,
-    "SELECT * FROM tenants WHERE slug = ? AND is_public_listing = 1 AND public_page_status = 'published'",
+    "SELECT * FROM tenants WHERE slug = ? AND is_public_listing = 1 AND public_page_status = 'published' AND status NOT IN ('suspended','cancelled')",
     [slug],
   );
 }
@@ -137,7 +137,7 @@ app.get("/schools", async (c) => {
   const district = c.req.query("district") || "";
   const admissionsOpen = c.req.query("admissionsOpen");
 
-  let sql = "SELECT * FROM tenants WHERE is_public_listing = 1 AND public_page_status = 'published'";
+  let sql = "SELECT * FROM tenants WHERE is_public_listing = 1 AND public_page_status = 'published' AND status NOT IN ('suspended','cancelled')";
   const params: any[] = [];
 
   if (q) {
@@ -232,7 +232,7 @@ app.get("/media/:id", async (c) => {
     c.env.DB,
     `SELECT a.* FROM tenant_media_assets a
        JOIN tenants t ON t.id = a.tenant_id
-      WHERE a.id = ? AND t.is_public_listing = 1 AND t.public_page_status = 'published'`,
+      WHERE a.id = ? AND t.is_public_listing = 1 AND t.public_page_status = 'published' AND t.status NOT IN ('suspended','cancelled')`,
     [c.req.param("id")],
   );
   if (!asset) return c.json({ error: "not found" }, 404);

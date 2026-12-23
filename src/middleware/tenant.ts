@@ -25,9 +25,9 @@ export async function resolveTenant(c: Context<{ Bindings: Env; Variables: AppVa
   }
   if (!slug) return null;
 
-  const row = await first<any>(c.env.DB, "SELECT id, slug, name, status FROM tenants WHERE slug = ?", [slug]);
+  const row = await first<any>(c.env.DB, "SELECT id, slug, name, status, limited_at FROM tenants WHERE slug = ?", [slug]);
   if (!row) return null;
-  return { tenantId: row.id, slug: row.slug, name: row.name, status: row.status };
+  return { tenantId: row.id, slug: row.slug, name: row.name, status: row.status, limited: !!row.limited_at };
 }
 
 export async function tenantMiddleware(c: Context<{ Bindings: Env; Variables: AppVariables }>, next: any) {

@@ -3,7 +3,8 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-r
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../lib/api";
 import CommandSignIn from "./CommandSignIn";
-import { Activity, Schools, Start } from "./pages";
+import { Activity, Start } from "./pages";
+import { Appeals, Schools, Users } from "./Accounts";
 import Staff from "./Staff";
 import { Listings, Signups } from "./Registrations";
 import { SupportSettings, Tickets } from "./Tickets";
@@ -83,7 +84,9 @@ function Shell() {
         ) : (
           <Routes>
             <Route index element={<Start me={me} />} />
-            <Route path="schools" element={<Schools />} />
+            <Route path="users" element={<Users me={me} />} />
+            <Route path="schools" element={<Schools me={me} />} />
+            <Route path="appeals" element={<Appeals />} />
             <Route path="tickets" element={<Tickets me={me} />} />
             <Route path="support-settings" element={<SupportSettings />} />
             <Route path="listings" element={<Listings />} />

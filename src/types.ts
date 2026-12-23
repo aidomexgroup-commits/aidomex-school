@@ -33,6 +33,8 @@ export type TenantContext = {
   slug: string;
   name: string;
   status: string;
+  /** Read only, decided by platform staff. */
+  limited: boolean;
 };
 
 export type AuthUser = {
@@ -41,6 +43,8 @@ export type AuthUser = {
   fullName: string;
   /** True only during an open command center session. The old database flag gives nothing. */
   isPlatformAdmin: boolean;
+  /** Read only, decided by platform staff. */
+  limited: boolean;
 };
 
 export type Membership = {

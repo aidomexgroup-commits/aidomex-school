@@ -3,7 +3,7 @@ import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
 import { accessControl } from "./middleware/access-control";
-import { sendDepartmentEmail, sendInvitationEmail, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
+import { sendDepartmentEmail, sendInvitationEmail, sendAccountNotice, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
 import { all, first } from "./lib/db";
 import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
@@ -17,6 +17,7 @@ import feeRoutes from "./routes/fees";
 import paymentRoutes from "./routes/payments";
 import commandRoutes from "./routes/command";
 import commandTicketRoutes from "./routes/command_tickets";
+import moderationRoutes, { accountNotices, appeals } from "./routes/moderation";
 import supportRoutes, { visitorSupport } from "./routes/support";
 import { loadPlatform } from "./lib/platform";
 import platformRoutes from "./routes/platform";
@@ -77,6 +78,9 @@ app.route("/api/command", commandRoutes);
 app.route("/api/command", commandTicketRoutes);
 app.route("/api/support", supportRoutes);
 app.route("/api/public/support", visitorSupport);
+app.route("/api/command", moderationRoutes);
+app.route("/api/account", accountNotices);
+app.route("/api/public/appeals", appeals);
 app.route("/api/admissions", admissionRoutes);
 app.route("/api/curriculum", curriculumRoutes);
 app.route("/api/portal", portalRoutes);
@@ -108,7 +112,7 @@ app.get("/sitemap.xml", async (c) => {
   const base = appUrl(c.env);
   const results = await all<any>(
     c.env.DB,
-    "SELECT slug, updated_at FROM tenants WHERE is_public_listing = 1 AND public_page_status = 'published' ORDER BY updated_at DESC LIMIT 5000",
+    "SELECT slug, updated_at FROM tenants WHERE is_public_listing = 1 AND public_page_status = 'published' AND status NOT IN ('suspended','cancelled') ORDER BY updated_at DESC LIMIT 5000",
   );
   const urls = [
     `<url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
@@ -128,7 +132,7 @@ function escapeHtml(value: string): string {
 async function injectInstitutionHead(html: string, env: Env, slug: string, origin: string): Promise<string> {
   const row = await first<any>(
     env.DB,
-    "SELECT * FROM tenants WHERE slug = ? AND is_public_listing = 1 AND public_page_status = 'published'",
+    "SELECT * FROM tenants WHERE slug = ? AND is_public_listing = 1 AND public_page_status = 'published' AND status NOT IN ('suspended','cancelled')",
     [slug],
   );
   if (!row) {
@@ -250,6 +254,9 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
         acceptUrl: `${appUrl(env)}/accept-invitation?token=${encodeURIComponent(body.token || "")}`,
         expiresAt: body.expiresAt,
       });
+      return;
+    case "account_notice":
+      await sendAccountNotice(env, { to: body.to, about: body.about, kind: body.kind, url: `${appUrl(env)}${body.path}` });
       return;
     case "support_update":
       await sendSupportEmail(env, { to: body.to, kind: body.kind, number: body.number, url: `${appUrl(env)}${body.path}` });

@@ -240,6 +240,34 @@ export async function sendSupportEmail(env: Env, opts: { to: string; kind: strin
   });
 }
 
+const NOTICE_TEXT: Record<string, (what: string) => [heading: string, body: string]> = {
+  warn: (w) => [`A warning about your ${w}`, `Our team sent a warning about your ${w}. Nothing is blocked.`],
+  limit: (w) => [`Your ${w} is limited`, `Your ${w} can be read, but nothing can be changed for now. No information was deleted.`],
+  suspend: (w) => [`Your ${w} is suspended`, `Your ${w} cannot be used for now. No information was deleted.`],
+  sign_out: (w) => [`Your ${w} was signed out`, w === "school" ? "Our team signed everybody at your school out. Everybody can sign in again." : "Our team signed you out on all devices. You can sign in again."],
+  reinstate: (w) => [`Your ${w} works again`, `The limit or suspension of your ${w} has ended.`],
+  listing_hidden: () => ["Your school's public page is hidden", "Our team declined or hid the public page of your school. Your workspace is not affected."],
+  listing_approved: () => ["Your school's public page is approved", "Everybody can now see the public page of your school."],
+  appeal_accepted: () => ["We accepted your appeal", "Somebody who was not involved before reviewed your appeal and agreed with you."],
+  appeal_refused: () => ["We reviewed your appeal", "Somebody who was not involved before reviewed your appeal. The decision stays."],
+};
+
+/** Tells people about a staff decision. The reason is behind the private link, not in the email. */
+export async function sendAccountNotice(env: Env, opts: { to: string; about: string; kind: string; url: string }): Promise<EmailResult> {
+  const [heading, body] = (NOTICE_TEXT[opts.kind] || NOTICE_TEXT.warn)(opts.about === "school" ? "school" : "account");
+  const appeal = ["warn", "limit", "suspend", "sign_out", "listing_hidden"].includes(opts.kind);
+  const more = appeal ? "Use this private link to read the reason. If you think this is wrong, you can appeal there. Somebody else will review it." : "Use this private link to read more.";
+  const bodyHtml = `<p style="margin:0 0 12px 0">${escapeHtml(body)}</p>
+        <p style="margin:0 0 20px 0">${escapeHtml(more)}</p>
+        <p style="margin:0 0 20px 0">
+          <a href="${escapeHtml(opts.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">${appeal ? "Read the reason or appeal" : "Read more"}</a>
+        </p>`;
+  return deliver(env, {
+    to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: heading,
+    html: buildLayout({ heading, bodyHtml, preheader: body }), text: `${heading}\n\n${body}\n\n${more}\n${opts.url}`,
+  });
+}
+
 /** Strips header-breaking characters so user input can never inject headers. */
 export function sanitizeHeader(value: string, max = 300): string {
   return (value || "").replace(/[\r\n\t]+/g, " ").slice(0, max);

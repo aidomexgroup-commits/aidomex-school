@@ -100,6 +100,18 @@ export function findRule(c: Ctx): { key: string; rule: Rule | null } | null {
   return { key, rule: Object.hasOwn(POLICY, key) ? POLICY[key] : null };
 }
 
+const ACCOUNT_LIMITED = { error: "Your account is limited: you can read, but not change anything. See the notice at the top of the page.", code: "account_limited" };
+const SCHOOL_LIMITED = { error: "This school is limited: its information can be read, but not changed.", code: "school_limited" };
+/** What a limited person can still do: get help, appeal, secure the account and accept documents. */
+const ALWAYS = /^[A-Z]+ \/api\/(support|account|mfa|legal\/accept|command\/session)(\/|$)/;
+
+/** Limited accounts and schools are read only. */
+function limitedRefusal(c: Ctx, key: string, inSchool: boolean): Response | null {
+  if (["GET", "HEAD"].includes(c.req.method) || ALWAYS.test(key)) return null;
+  if (c.get("user")?.limited) return c.json(ACCOUNT_LIMITED, 403);
+  return inSchool && c.get("tenant")?.limited ? c.json(SCHOOL_LIMITED, 403) : null;
+}
+
 /** The one permission check for the API. Anything not listed in POLICY is refused. */
 export async function accessControl(c: Ctx, next: any) {
   const found = findRule(c);
@@ -113,7 +125,7 @@ export async function accessControl(c: Ctx, next: any) {
 
   const user = c.get("user");
   if (!user) return c.json({ error: "unauthorized" }, 401);
-  if (rule.kind === "session") return next();
+  if (rule.kind === "session") return limitedRefusal(c, key, false) || next();
   const platform = c.get("platform");
   if (rule.kind === "platform") {
     if (!platform) return c.json({ error: "forbidden", code: "command_session_required" }, 403);
@@ -134,5 +146,5 @@ export async function accessControl(c: Ctx, next: any) {
       : c.json({ error: "forbidden: no active membership for this school", code: "no_active_membership" }, 403);
   }
   if (rule.kind === "permission" && !can(access, ...rule.anyOf)) return c.json({ error: "forbidden" }, 403);
-  return (await checkReferences(c, rule)) || next();
+  return limitedRefusal(c, key, true) || (await checkReferences(c, rule)) || next();
 }

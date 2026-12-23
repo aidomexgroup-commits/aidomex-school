@@ -89,6 +89,9 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - GET, POST, DELETE /command/session; GET /command/me, /command/staff, /command/activity; POST /command/staff; PUT /command/staff/:userId; POST /command/staff/:userId/reset-two-step
 - GET /command/tickets?view=open|mine|overdue|safety|done&q=&offset=, GET and PUT /command/tickets/:id, POST /command/tickets/:id/messages, /merge, /files; GET /command/tickets/:id/files/:fileId (owner, support)
 - GET /command/support-settings, PUT /command/support-settings/times, PUT /command/support-settings/readers/:userId (owner)
+- GET /command/users?q= (3 letters or more), GET /command/users/:id, GET /command/schools?q=&offset=, GET /command/schools/:id (owner, support, moderator)
+- POST /command/users/:id/actions and /command/schools/:id/actions `{action, reason}`: warn, limit, suspend, reinstate, sign_out; schools also listing_hidden (owner, moderator). Suspending a school answers 202 `waiting` until an owner confirms with POST /command/requests/:id; a sole owner decides alone.
+- GET /command/appeals, POST /command/appeals/:id `{decision: accept|refuse, answer}` by somebody who was not involved
 - All of these need a platform role, two-step sign-in and an open command center session.
 
 ## Admissions
@@ -102,3 +105,8 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 - GET /support/school, /support/school/:id, /support/school/:id/files/:fileId: tickets shared with the active school, read only (`tenant.write`).
 - POST /public/support (visitors, same reply for every address), POST /public/support/open and /public/support/reply (`key` from the emailed link).
 - `child_safety` tickets are visible only to their author and to staff named in the support settings.
+
+## Decisions about accounts and schools
+- GET /account/notices, POST /account/notices/:id/seen: what staff decided about the caller or a school they manage.
+- POST /public/appeals/open, POST /public/appeals (`key` from the emailed link, one appeal for each action). Works without signing in.
+- A limited account or school gets 403 `account_limited` or `school_limited` for every change except support, appeals, two-step and legal acceptance. A suspended account gets 401, a suspended school 403 `school_unavailable`.

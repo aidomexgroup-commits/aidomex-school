@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { first, run, newId } from "../lib/db";
 import { clientIp, hashIdentifier, rateLimit } from "../lib/otp";
+import { schoolIsClosed } from "../middleware/auth";
 import { refuseBots } from "../lib/bot-check";
 
 import { z } from "zod";
@@ -16,6 +17,15 @@ app.use("*", async (c, next) => {
   if (!limit.allowed) {
     c.header("Retry-After", String(limit.retryAfterSeconds));
     return c.json({ error: "too many attempts", retryAfter: limit.retryAfterSeconds }, 429);
+  }
+  await next();
+});
+
+/** An application goes no further, and takes no payment, while the school is suspended or limited. */
+app.use("/:id/*", async (c, next) => {
+  if (c.req.method !== "GET") {
+    const school = await first<any>(c.env.DB, "SELECT t.status, t.limited_at FROM applicants a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = ?", [c.req.param("id")]);
+    if (school && (schoolIsClosed(school.status) || school.limited_at)) return c.json({ error: "this school cannot process applications now", code: "school_unavailable" }, 403);
   }
   await next();
 });
@@ -48,11 +58,11 @@ async function publicAdmissionsTenant(c: any, slug: string | null | undefined) {
   if (!slug) return { error: "school is required", status: 400 } as const;
   const t = await first<any>(
     c.env.DB,
-    "SELECT id, is_public_listing, admissions_open, public_page_status FROM tenants WHERE slug = ?",
+    "SELECT id, is_public_listing, admissions_open, public_page_status, status, limited_at FROM tenants WHERE slug = ?",
     [slug],
   );
-  if (!t || t.is_public_listing !== 1 || t.public_page_status !== "published") return { error: "school not found", status: 404 } as const;
-  if (t.admissions_open !== 1) return { error: "admissions are closed for this school", status: 403 } as const;
+  if (!t || t.is_public_listing !== 1 || t.public_page_status !== "published" || schoolIsClosed(t.status)) return { error: "school not found", status: 404 } as const;
+  if (t.admissions_open !== 1 || t.limited_at) return { error: "admissions are closed for this school", status: 403 } as const;
   return { tenant: t } as const;
 }
 

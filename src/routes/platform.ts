@@ -78,15 +78,16 @@ app.get("/stats", async (c) => {
 });
 
 app.post("/tenants/:id/status", async (c) => {
+  // Suspending needs two people and tells the school: see routes/moderation.ts.
   const body = await c.req.json().catch(() => null);
   const status = body?.status;
-  if (!["trial","active","suspended","cancelled"].includes(status)) return c.json({ error: "invalid status" }, 400);
+  if (!["trial","active"].includes(status)) return c.json({ error: "invalid status" }, 400);
   const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
   if (reason.length < 5) return c.json({ error: "give a reason of at least 5 characters" }, 400);
   const id = c.req.param("id");
   const changed = await changeWithAudit(
     c.env,
-    { sql: "UPDATE tenants SET status=?, updated_at=? WHERE id=?", params: [status, new Date().toISOString(), id] },
+    { sql: "UPDATE tenants SET status=?, updated_at=? WHERE id=? AND status IN ('trial','active')", params: [status, new Date().toISOString(), id] },
     { actorUserId: c.get("user")!.id, action: "platform.tenant_status_changed", targetType: "tenant", targetId: id, metadata: { status, reason } },
   );
   return changed ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);

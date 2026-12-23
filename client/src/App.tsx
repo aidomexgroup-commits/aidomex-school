@@ -35,6 +35,7 @@ import Grading from "./pages/Grading";
 import ReportCard from "./pages/ReportCard";
 import MFA from "./pages/MFA";
 import Support from "./pages/Support";
+import Appeal from "./pages/Appeal";
 import Contact, { VisitorTicket } from "./pages/Contact";
 import Communications from "./pages/Communications";
 import RequestParentAccess from "./pages/RequestParentAccess";
@@ -67,6 +68,7 @@ export default function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/appeal" element={<Appeal />} />
       <Route path="/contact" element={<Contact />} />
       <Route path="/contact/ticket" element={<VisitorTicket />} />
       <Route path="/register" element={<RegisterSchool />} />

@@ -835,6 +835,9 @@ app.get("/changes", async (c) => {
 app.post("/push", async (c) => {
   const sync = c.get("sync");
   if (!sync) return c.json({ error: "unauthorized" }, 401);
+  // The device keeps its changes and sends them again when the limit ends.
+  const limited = await first(c.env.DB, "SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM platform_users WHERE id = ? AND limited_at IS NOT NULL) OR EXISTS (SELECT 1 FROM tenants WHERE id = ? AND limited_at IS NOT NULL)", [sync.userId, sync.tenantId]);
+  if (limited) return c.json({ error: "Changes cannot be sent now, because the account or the school is limited to reading.", code: "limited" }, 403);
   const body = await c.req.json().catch(() => null);
   const events = Array.isArray(body?.events) ? body.events : null;
   if (!events) return c.json({ error: "events array is required" }, 400);

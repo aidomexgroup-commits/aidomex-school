@@ -84,7 +84,7 @@ describe("who may enter", () => {
       for (const r of platformRoutes.filter((x) => x.method !== "GET" && role !== "owner")) {
         // Moderators decide about listings and sign-ups (400: the empty decision is refused),
         // support agents work on tickets (404: this one does not exist). Nothing else.
-        const expected = role === "moderator" && r.rule.permission === "registrations.moderate" ? 400
+        const expected = role === "moderator" && ["registrations.moderate", "accounts.moderate"].includes(r.rule.permission) ? 400
           : role === "support" && r.rule.permission === "tickets.manage" ? 404 : 403;
         expect((await call(p, r.method, r.path, {})).status, `${role} ${r.key}`).toBe(expected);
       }

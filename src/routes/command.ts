@@ -8,6 +8,7 @@ import { loadPublicMedia, publicSchool } from "./public";
 import { streamAsset } from "./institution";
 import { hashToken } from "../lib/workforce";
 import { useTotp } from "../lib/totp";
+import { act } from "../lib/moderation";
 import {
   FIRST_STEP_MS, FRESH_MS, PLATFORM_ROLES, changeWithAudit, clearCommandCookie, commandMenu, openCommandSession, revokeCommandSessions,
 } from "../lib/platform";
@@ -124,8 +125,8 @@ app.post("/staff", async (c) => {
      SELECT ?,?,'!passwordless',?,0 WHERE NOT EXISTS (SELECT 1 FROM platform_users WHERE lower(email) = ?)`,
     [newId("usr"), email, email.split("@")[0], email],
   );
-  const user = await first<any>(c.env.DB, "SELECT id, status FROM platform_users WHERE lower(email) = ?", [email]);
-  if (!user || user.status !== "active") return c.json({ error: "this account is suspended", code: "account_unavailable" }, 409);
+  const user = await first<any>(c.env.DB, "SELECT id, status, limited_at FROM platform_users WHERE lower(email) = ?", [email]);
+  if (!user || user.status !== "active" || user.limited_at) return c.json({ error: "this account is suspended or limited", code: "account_unavailable" }, 409);
   const current = await first<any>(c.env.DB, "SELECT status FROM platform_staff WHERE user_id = ?", [user.id]);
   if (current && current.status !== "removed") return c.json({ error: "this person is already platform staff", code: "already_staff" }, 409);
 
@@ -261,23 +262,20 @@ app.get("/listings/:tenantId/media/:mediaId", async (c) => {
   return file ? streamAsset(asset, file, false) : c.json({ error: "not found" }, 404);
 });
 
-const DECLINE = `UPDATE tenants SET listing_review = 'declined', is_public_listing = 0, public_page_status = 'unpublished',
-  listing_reviewed_at = ?, listing_review_reason = ?, updated_at = ? WHERE id = ? AND listing_review IN ('pending','approved')`;
-
 app.post("/listings/:tenantId", async (c) => {
   const parsed = z.discriminatedUnion("decision", [
-    z.object({ decision: z.literal("approve"), version: z.string().max(100) }),
+    z.object({ decision: z.literal("approve"), version: z.string().max(100), reason }),
     z.object({ decision: z.literal("decline"), reason }),
   ]).safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json({ error: "choose a decision; declining needs a reason of at least 5 characters" }, 400);
+  if (!parsed.success) return c.json({ error: "choose a decision and give a reason of at least 5 characters" }, 400);
   const actor = c.get("user")!.id;
   const row = await reviewable(c);
   if (!row) return c.json({ error: "not found" }, 404);
   const ts = now();
   const d = parsed.data;
-  const target = { actorUserId: actor, targetType: "tenant", targetId: row.id, tenantId: row.id };
+  const target = { type: "school" as const, id: row.id, reason: d.reason, actorId: actor };
   if (d.decision === "decline") {
-    const done = await changeWithAudit(c.env, { sql: DECLINE, params: [ts, d.reason, ts, row.id] }, { ...target, action: "command.listing_declined", metadata: { reason: d.reason } });
+    const done = await act(c.env, { ...target, kind: "listing_hidden" });
     return done ? c.json({ ok: true }) : c.json({ error: "this listing was already decided", code: "already_decided" }, 409);
   }
   const manages = await first(c.env.DB, "SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'", [row.id, actor]);
@@ -285,24 +283,24 @@ app.post("/listings/:tenantId", async (c) => {
   if (d.version !== await versionOf(row, await loadPublicMedia(c.env.DB, row.id))) {
     return c.json({ error: "The school changed its page. Look at it again before you approve.", code: "changed" }, 409);
   }
-  const done = await changeWithAudit(
-    c.env,
-    {
+  const done = await act(c.env, {
+    ...target,
+    kind: "listing_approved",
+    change: {
       sql: `UPDATE tenants SET listing_review = 'approved', is_public_listing = 1, public_page_status = 'published',
               public_page_json = json_set(COALESCE(public_page_json,'{}'), '$.publishedAt', ?),
               listing_reviewed_at = ?, listing_review_reason = NULL, updated_at = ?
             WHERE id = ? AND listing_review = 'pending' AND updated_at IS ? AND status NOT IN ('suspended','cancelled')`,
       params: [ts, ts, ts, row.id, row.updated_at],
     },
-    { ...target, action: "command.listing_approved" },
-  );
+  });
   return done ? c.json({ ok: true }) : c.json({ error: "this listing was already decided or has changed", code: "already_decided" }, 409);
 });
 
 app.get("/signups", async (c) => {
   const signups = await all<any>(
     c.env.DB,
-    `SELECT f.id, f.reason, f.detail, f.created_at AS createdAt, u.full_name AS name, u.email, f.tenant_id AS tenantId,
+    `SELECT f.id, f.reason, f.detail, f.created_at AS createdAt, u.full_name AS name, u.email, f.user_id AS userId, f.tenant_id AS tenantId,
             t.name AS schoolName, t.slug AS schoolSlug, t.listing_review AS review
        FROM signup_flags f JOIN platform_users u ON u.id = f.user_id LEFT JOIN tenants t ON t.id = f.tenant_id
       WHERE f.status = 'open' ORDER BY f.created_at DESC LIMIT 200`,
@@ -326,7 +324,7 @@ app.post("/signups/:id", async (c) => {
   );
   if (!done) return c.json({ error: "somebody already checked this", code: "already_decided" }, 409);
   if (outcome === "problem" && flag.tenant_id) {
-    await changeWithAudit(c.env, { sql: DECLINE, params: [ts, note, ts, flag.tenant_id] }, { actorUserId: actor, action: "command.listing_declined", targetType: "tenant", targetId: flag.tenant_id, tenantId: flag.tenant_id, metadata: { reason: note } });
+    await act(c.env, { type: "school", id: flag.tenant_id, kind: "listing_hidden", reason: note, actorId: actor });
   }
   return c.json({ ok: true });
 });

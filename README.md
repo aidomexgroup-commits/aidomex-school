@@ -24,6 +24,7 @@ cd client && npm run dev
 The old seeded administrator has no special access and its published password no longer works.
 
 ## Registration
+- Staff warn, limit, suspend and reinstate accounts and schools in `/command/users` and `/command/schools`. Suspending a school needs an owner as second person (a sole owner decides alone). Appeals go to somebody who was not involved, so have at least one more owner or moderator.
 - `/support` holds the tickets of signed-in people, `/contact` is the form for visitors, and staff answer in `/command/tickets`. After deploying, name the people who may open child-safety reports in `/command/support-settings`; until then nobody can.
 - `/register` (school) and `/register/parent` confirm the email with a code and open at once. Staff join by invitation.
 - A school's public page stays hidden until a moderator approves it in `/command/listings`. Unusual sign-ups appear in `/command/signups`; they are never blocked automatically.

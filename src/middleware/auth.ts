@@ -34,7 +34,7 @@ export async function authMiddleware(c: Ctx, next: any) {
 
   const row = await first<any>(
     c.env.DB,
-    `SELECT u.id, u.email, u.full_name
+    `SELECT u.id, u.email, u.full_name, u.limited_at
        FROM auth_sessions s JOIN platform_users u ON u.id = s.user_id
       WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.status = 'active'`,
     [sid, payload.sub as string, new Date().toISOString()],
@@ -44,7 +44,7 @@ export async function authMiddleware(c: Ctx, next: any) {
   // The cookie counts only together with the sign-in it was opened from.
   const platform = await loadPlatform(c);
   if (platform && platform.userId === row.id && platform.authSessionId === sid) c.set("platform", platform);
-  c.set("user", { id: row.id, email: row.email, fullName: row.full_name, isPlatformAdmin: !!c.get("platform") });
+  c.set("user", { id: row.id, email: row.email, fullName: row.full_name, isPlatformAdmin: !!c.get("platform"), limited: !!row.limited_at });
 
   const tenant = c.get("tenant");
   if (tenant && !schoolIsClosed(tenant.status)) {

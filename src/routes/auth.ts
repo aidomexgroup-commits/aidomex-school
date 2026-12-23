@@ -177,7 +177,7 @@ const loginSchema = z.object({
 const INVALID_LOGIN_MESSAGE =
   "Unable to sign in with those details. Check your credentials or reset your password.";
 const ACCOUNT_UNAVAILABLE_MESSAGE =
-  "This account is not available. Please contact your school administrator.";
+  "This account is suspended. We sent you an email with the reason and a link to appeal. You can also write to us on the Contact support page.";
 
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => null);

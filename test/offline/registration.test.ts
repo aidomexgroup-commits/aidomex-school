@@ -230,11 +230,11 @@ describe("public listing", () => {
     expect(seen).toMatchObject({ review: "pending", founder: { email: A.email }, school: { name: "Alpha Academy" } });
     // The school changes the page after the moderator looked at it.
     await call(A, "PUT", "/institution/profile", { general: { name: "Alpha Academy", institutionType: "primary", country: "Uganda" }, about: { shortIntro: "New text" } });
-    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version: seen.version })).json.code).toBe("changed");
+    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version: seen.version, reason: "Checked the page" })).json.code).toBe("changed");
     const { version } = (await call(mod, "GET", `/command/listings/${A.tenantId}`)).json;
-    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version })).status).toBe(200);
+    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version, reason: "Checked the page" })).status).toBe(200);
     expect(await isPublic()).toBe(true);
-    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version })).status).toBe(409);
+    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version, reason: "Checked the page" })).status).toBe(409);
     // Approved once: the school may hide and show its page itself.
     await call(A, "POST", "/institution/unpublish", {});
     expect(await isPublic()).toBe(false);
@@ -265,7 +265,7 @@ describe("public listing", () => {
     }
     await q("INSERT INTO memberships (id,tenant_id,user_id,role,status) VALUES ('own',?,'mod','staff','active')", A.tenantId);
     const { version } = (await call(mod, "GET", `/command/listings/${A.tenantId}`)).json;
-    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version })).json.code).toBe("own_school");
+    expect((await call(mod, "POST", `/command/listings/${A.tenantId}`, { decision: "approve", version, reason: "Checked the page" })).json.code).toBe("own_school");
     expect(await isPublic()).toBe(false);
   });
 

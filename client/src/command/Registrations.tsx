@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import InstitutionSite from "../components/institution/InstitutionSite";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -19,7 +20,7 @@ const FLAGS: Record<string, string> = {
 };
 const flagText = (f: any) => `${FLAGS[f.reason] || f.reason}${f.detail ? `: ${f.detail}` : ""}`;
 
-function ReasonForm({ label, busy, onSend, onCancel }: { label: string; busy: boolean; onSend: (reason: string) => void; onCancel: () => void }) {
+export function ReasonForm({ label, busy, onSend, onCancel }: { label: string; busy: boolean; onSend: (reason: string) => void; onCancel: () => void }) {
   const [reason, setReason] = useState("");
   return (
     <form className="mt-3 rounded-lg bg-muted p-3 text-sm" onSubmit={(e: FormEvent) => { e.preventDefault(); onSend(reason); }}>
@@ -62,7 +63,7 @@ export function Listings() {
 function Review({ id, onDone }: { id: string; onDone: (notice: string) => void }) {
   const { data, error, reload } = useLoad<any>(`/command/listings/${id}`);
   const [images, setImages] = useState<Record<string, string>>({});
-  const [declining, setDeclining] = useState(false);
+  const [asking, setAsking] = useState<"approve" | "decline" | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -108,12 +109,13 @@ function Review({ id, onDone }: { id: string; onDone: (notice: string) => void }
             </dl>
             {data.flags.length > 0 && <ul className="mt-4 space-y-1 border-t border-border pt-3 font-medium text-amber-700">{data.flags.map((f: any) => <li key={f.id}>{flagText(f)}</li>)}</ul>}
             {err && <p role="alert" className="mt-3 text-red-600">{err}</p>}
-            {declining ? (
-              <ReasonForm label="Reason. The school will read it." busy={busy} onCancel={() => setDeclining(false)} onSend={(reason) => void decide({ decision: "decline", reason }, `${data.school.name} was declined.`)} />
+            {asking ? (
+              <ReasonForm key={asking} label={asking === "approve" ? "What did you check? The school will read it." : "Reason. The school will read it."} busy={busy} onCancel={() => setAsking(null)}
+                onSend={(reason) => void decide(asking === "approve" ? { decision: "approve", version: data.version, reason } : { decision: "decline", reason }, asking === "approve" ? `${data.school.name} is now public.` : `${data.school.name} was declined.`)} />
             ) : (
               <div className="mt-4 flex gap-2">
-                {data.review === "pending" && <Button size="sm" disabled={busy} onClick={() => void decide({ decision: "approve", version: data.version }, `${data.school.name} is now public.`)}>Approve</Button>}
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => setDeclining(true)}>{data.review === "pending" ? "Decline" : "Hide this page"}</Button>
+                {data.review === "pending" && <Button size="sm" disabled={busy} onClick={() => setAsking("approve")}>Approve</Button>}
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAsking("decline")}>{data.review === "pending" ? "Decline" : "Hide this page"}</Button>
               </div>
             )}
           </Card>
@@ -163,6 +165,7 @@ export function Signups() {
                     <Button size="sm" variant="secondary" onClick={() => { setAsking({ id: s.id, outcome: "fine" }); setNotice(""); }}>Looks fine</Button>
                     <Button size="sm" variant="secondary" onClick={() => { setAsking({ id: s.id, outcome: "problem" }); setNotice(""); }}>This is a problem</Button>
                     {["pending", "approved"].includes(s.review) && <Button size="sm" variant="secondary" onClick={() => setOpen(s.tenantId)}>Look at the page</Button>}
+                    <Link to={`/command/users?id=${encodeURIComponent(s.userId)}`} className="self-center font-medium text-brand hover:underline">Open the account</Link>
                   </div>
                 )}
               </li>
