@@ -65,17 +65,25 @@ app.post("/", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
   const d = parsed.data;
   const id = newId("stu");
-  // Auto-generate admission number if not provided.
-  let admissionNo = d.admissionNo?.trim() || null;
-  if (!admissionNo) {
-    const tenantInitial = (t.name || "").trim().charAt(0).toUpperCase() || "X";
-    const countRow = await first<any>(c.env.DB, "SELECT COUNT(*) AS c FROM students WHERE tenant_id=?", [t.tenantId]);
-    const serial = (Number(countRow?.c || 0) + 1).toString().padStart(3, "0");
+  const admissionNo = d.admissionNo?.trim() || null;
+  const rest = [d.firstName, d.lastName, d.dateOfBirth || null, d.gender || null, d.classId || null];
+  if (admissionNo) {
+    await run(c.env.DB, "INSERT INTO students (id, tenant_id, admission_no, first_name, last_name, date_of_birth, gender, class_id) VALUES (?,?,?,?,?,?,?,?)",
+      [id, t.tenantId, admissionNo, ...rest]);
+  } else {
+    // Auto-generate as B<school initial><serial><yy>. The serial follows the highest
+    // one in use (not the row count, which repeats numbers after a deletion), and is
+    // computed inside the INSERT so concurrent requests cannot pick the same number.
+    const prefix = `B${(t.name || "").trim().charAt(0).toUpperCase() || "X"}`;
     const year = String(new Date().getFullYear()).slice(-2);
-    admissionNo = `B${tenantInitial}${serial}${year}`;
+    await run(c.env.DB, `INSERT INTO students (id, tenant_id, admission_no, first_name, last_name, date_of_birth, gender, class_id)
+      SELECT ?, ?, ? || printf('%03d', COALESCE(MAX(CAST(serial AS INTEGER)), 0) + 1) || ?, ?, ?, ?, ?, ?
+      FROM (
+        SELECT substr(admission_no, 3, length(admission_no) - 4) AS serial FROM students
+        WHERE tenant_id = ? AND length(admission_no) > 4 AND upper(substr(admission_no, 1, 2)) = ? AND substr(admission_no, -2) = ?
+      ) WHERE serial NOT GLOB '*[^0-9]*'`,
+      [id, t.tenantId, prefix, year, ...rest, t.tenantId, prefix, year]);
   }
-  await run(c.env.DB, "INSERT INTO students (id, tenant_id, admission_no, first_name, last_name, date_of_birth, gender, class_id) VALUES (?,?,?,?,?,?,?,?)",
-    [id, t.tenantId, admissionNo, d.firstName, d.lastName, d.dateOfBirth || null, d.gender || null, d.classId || null]);
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "student.created", targetType: "student", targetId: id });
   return c.json({ id }, 201);
