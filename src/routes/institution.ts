@@ -6,7 +6,8 @@ import { audit } from "../lib/audit";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 import { can } from "../lib/access";
 import { isReserved } from "../lib/slug";
-import { contrastRatio, normalizeHexColour, safePublicUrl, sanitizeRichText } from "../lib/rich-text";
+import { contrastRatio, normalizeHexColour, safePublicUrl } from "../lib/rich-text";
+import { sanitizeFields } from "../../shared/rich-text.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -377,16 +378,7 @@ app.put("/profile", async (c) => {
 
   const about = {
     shortIntro: text(a.shortIntro, 600) || "",
-    fullDescription: sanitizeRichText(a.fullDescription),
-    history: sanitizeRichText(a.history),
-    foundingStory: sanitizeRichText(a.foundingStory),
-    mission: sanitizeRichText(a.mission, 4000),
-    vision: sanitizeRichText(a.vision, 4000),
-    coreValues: sanitizeRichText(a.coreValues, 4000),
-    educationalPhilosophy: sanitizeRichText(a.educationalPhilosophy),
-    facilities: sanitizeRichText(a.facilities, 5000),
-    leadershipIntro: sanitizeRichText(a.leadershipIntro, 6000),
-    welcomeMessage: sanitizeRichText(a.welcomeMessage, 8000),
+    ...sanitizeFields("about_json", a),
   };
 
   const academics = {
@@ -417,10 +409,8 @@ app.put("/profile", async (c) => {
     return c.json({ error: "Unsupported call-to-action." }, 400);
   }
   const admissions = {
-    intro: sanitizeRichText(ad.intro, 5000),
-    requirements: sanitizeRichText(ad.requirements, 5000),
+    ...sanitizeFields("admissions_profile_json", ad),
     entryLevels: text(ad.entryLevels, 300) || "",
-    instructions: sanitizeRichText(ad.instructions, 6000),
     contactName: text(ad.contactName, 120) || "",
     contactPhone: text(ad.contactPhone, 40) || "",
     contactEmail: admissionEmail || "",

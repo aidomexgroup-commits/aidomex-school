@@ -1,0 +1,10 @@
+export type RichColumn = "about_json" | "admissions_profile_json";
+export type AboutText = Record<"fullDescription" | "history" | "foundingStory" | "mission" | "vision" | "coreValues" | "educationalPhilosophy" | "facilities" | "leadershipIntro" | "welcomeMessage", string>;
+export type AdmissionsText = Record<"intro" | "requirements" | "instructions", string>;
+export declare const RICH_FIELDS: Record<RichColumn, Record<string, number>>;
+export declare function textOfRich(value: unknown): string;
+export declare function sanitizeRichText(input: unknown, maxLength?: number): string;
+export declare function sanitizeFields(column: "about_json", values: unknown): AboutText;
+export declare function sanitizeFields(column: "admissions_profile_json", values: unknown): AdmissionsText;
+export declare function repairRichText(value: unknown): string;
+export declare function isOverEncoded(value: unknown): boolean;

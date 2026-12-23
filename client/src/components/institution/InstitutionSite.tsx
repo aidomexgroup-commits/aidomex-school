@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { safeHtml } from "../../lib/safeHtml";
+import { RICH_FIELDS } from "../../../../shared/rich-text.js";
+import type { RichColumn } from "../../../../shared/rich-text.js";
 
 type Asset = { id: string; kind?: string; url?: string; caption?: string | null; description?: string | null; altText?: string | null; category?: string | null; isCover?: boolean; width?: number | null; height?: number | null; fileName?: string | null };
 
@@ -18,6 +20,13 @@ function Rich({ html, className = "" }: { html: unknown; className?: string }) {
   const clean = safeHtml(html);
   if (!clean) return null;
   return <div className={`institution-rich ${className}`} dangerouslySetInnerHTML={{ __html: clean }} />;
+}
+
+/** Cleaned first, so a field with only blank lines does not make an empty section. */
+function cleanFields(column: RichColumn, values: any): any {
+  const out = { ...values };
+  for (const field of Object.keys(RICH_FIELDS[column])) out[field] = safeHtml(out[field]);
+  return out;
 }
 
 function socialItems(social: any): { label: string; url: string }[] {
@@ -53,9 +62,9 @@ export default function InstitutionSite({
   if (!school) return null;
   const b = school.branding || {};
   const general = school.general || {};
-  const about = school.about || {};
+  const about = cleanFields("about_json", school.about);
   const academics = school.academics || {};
-  const admissions = school.admissions || {};
+  const admissions = cleanFields("admissions_profile_json", school.admissions);
   const social = school.social || {};
   const page = school.page || {};
   const primary = b.primaryColor || "#092C70";
@@ -80,7 +89,26 @@ export default function InstitutionSite({
   const name = school.name || general.name || "Institution";
   const tagline = school.tagline || b.tagline || general.tagline || "";
   const motto = school.motto || b.motto || "";
-  const cta = school.cta || computeCta(school);
+  const sectionWrap = "mx-auto w-full max-w-6xl px-5 py-12 md:px-8 md:py-16";
+  const renderers: Record<string, () => ReactNode> = {
+    hero: renderHero,
+    introduction: renderIntroduction,
+    about: renderAbout,
+    mission: renderMission,
+    academics: renderAcademics,
+    facilities: renderFacilities,
+    gallery: renderGallery,
+    leadership: renderLeadership,
+    admissions: renderAdmissions,
+    contact: renderContact,
+    social: renderSocial,
+  };
+
+  /** The one answer to "is this section on the page?", for every link to it. */
+  const shown = (key: string): boolean => visible(key) && !!renderers[key]?.();
+  const ctaWanted = school.cta || computeCta(school);
+  // "#contact" and "#enquiry" are both inside the contact section.
+  const cta = ctaWanted?.href?.startsWith("#") && !shown("contact") ? { ...ctaWanted, href: null } : ctaWanted;
   const socials = socialItems(social);
   const applyInternal = cta?.href && cta.href.startsWith("/") && !preview;
 
@@ -94,8 +122,6 @@ export default function InstitutionSite({
   const headerIsDark = b.headerStyle === "dark" || b.headerStyle === "brand";
   const headerBg = b.headerStyle === "brand" ? primary : b.headerStyle === "dark" ? "#0F1B33" : "#FFFFFF";
   const headerText = headerIsDark ? "#FFFFFF" : "#17243B";
-
-  const sectionWrap = "mx-auto w-full max-w-6xl px-5 py-12 md:px-8 md:py-16";
 
   function renderHero() {
     const hasContent = cover || name;
@@ -125,7 +151,7 @@ export default function InstitutionSite({
                   <a href={cta.href.startsWith("#") ? cta.href : cta.href} target={cta.href.startsWith("#") ? undefined : "_blank"} rel={cta.href.startsWith("#") ? undefined : "noopener noreferrer"} className="rounded-full px-6 py-3 text-sm font-bold shadow-sm" style={{ background: accent, color: "#17243B" }}>{cta.label}</a>
                 )
               ) : null}
-              <a href="#contact" className="rounded-full border border-white/60 bg-white/10 px-6 py-3 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20">{preview ? "Contact" : "Contact us"}</a>
+              {shown("contact") ? <a href="#contact" className="rounded-full border border-white/60 bg-white/10 px-6 py-3 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20">{preview ? "Contact" : "Contact us"}</a> : null}
             </div>
           </div>
         </div>
@@ -400,7 +426,7 @@ export default function InstitutionSite({
     const email = general.officialEmail || school.contactEmail || "";
     const location = [general.municipality, general.district, general.region, general.country || school.country].filter(Boolean).join(", ");
     const has = address || phone || email || general.website || location || general.postalAddress;
-    if (!has && !inquirySlot) return null;
+    if (!has && !inquirySlot && !preview) return null;
     return (
       <section id="contact" className={sectionWrap}>
         <p className="text-xs font-bold uppercase tracking-[0.2em]" style={{ color: secondary }}>Contact</p>
@@ -445,20 +471,6 @@ export default function InstitutionSite({
     );
   }
 
-  const renderers: Record<string, () => ReactNode> = {
-    hero: renderHero,
-    introduction: renderIntroduction,
-    about: renderAbout,
-    mission: renderMission,
-    academics: renderAcademics,
-    facilities: renderFacilities,
-    gallery: renderGallery,
-    leadership: renderLeadership,
-    admissions: renderAdmissions,
-    contact: renderContact,
-    social: renderSocial,
-  };
-
   return (
     <div style={styleVars} className={`institution-site w-full bg-white ${mode === "mobile" ? "text-[15px]" : ""}`} data-preview={preview ? "true" : undefined}>
       <style>{`
@@ -497,10 +509,10 @@ export default function InstitutionSite({
           </Link>
           {b.logoPresentation !== "center" ? (
             <nav className="flex flex-wrap items-center gap-1 text-sm font-medium" aria-label="Institution page sections">
-              {!hidden.has("about") && (about.fullDescription || about.history) ? <a href="#about" className="rounded-lg px-3 py-2 hover:bg-black/5">About</a> : null}
-              {!hidden.has("academics") && academics.showOfferings !== false ? <a href="#academics" className="rounded-lg px-3 py-2 hover:bg-black/5">Academics</a> : null}
-              {!hidden.has("gallery") && gallery.length > 0 ? <a href="#gallery" className="rounded-lg px-3 py-2 hover:bg-black/5">Gallery</a> : null}
-              {!hidden.has("contact") ? <a href="#contact" className="rounded-lg px-3 py-2 hover:bg-black/5">Contact</a> : null}
+              {shown("about") ? <a href="#about" className="rounded-lg px-3 py-2 hover:bg-black/5">About</a> : null}
+              {shown("academics") ? <a href="#academics" className="rounded-lg px-3 py-2 hover:bg-black/5">Academics</a> : null}
+              {shown("gallery") ? <a href="#gallery" className="rounded-lg px-3 py-2 hover:bg-black/5">Gallery</a> : null}
+              {shown("contact") ? <a href="#contact" className="rounded-lg px-3 py-2 hover:bg-black/5">Contact</a> : null}
               {cta?.href ? (
                 applyInternal ? <Link to={cta.href} className="ml-1 rounded-full px-4 py-2 text-sm font-bold" style={{ background: accent, color: "#17243B" }}>{cta.label}</Link>
                   : <a href={cta.href} target={cta.href.startsWith("#") ? undefined : "_blank"} rel={cta.href.startsWith("#") ? undefined : "noopener noreferrer"} className="ml-1 rounded-full px-4 py-2 text-sm font-bold" style={{ background: accent, color: "#17243B" }}>{cta.label}</a>
@@ -530,9 +542,9 @@ export default function InstitutionSite({
           <div className="text-sm">
             <p className="font-bold uppercase tracking-wider text-white">Explore</p>
             <ul className="mt-3 space-y-2">
-              {!hidden.has("about") ? <li><a href="#about" className="hover:text-white">About the institution</a></li> : null}
-              {!hidden.has("admissions") ? <li><a href="#admissions" className="hover:text-white">Admissions</a></li> : null}
-              {!hidden.has("contact") ? <li><a href="#contact" className="hover:text-white">Contact</a></li> : null}
+              {shown("about") ? <li><a href="#about" className="hover:text-white">About the institution</a></li> : null}
+              {shown("admissions") ? <li><a href="#admissions" className="hover:text-white">Admissions</a></li> : null}
+              {shown("contact") ? <li><a href="#contact" className="hover:text-white">Contact</a></li> : null}
               <li><Link to="/schools" className="hover:text-white">All institutions</Link></li>
             </ul>
           </div>

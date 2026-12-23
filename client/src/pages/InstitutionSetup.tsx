@@ -148,6 +148,7 @@ function RichField({ label, help, value, onChange, placeholder }: { label: strin
         <div className="relative">
           {empty ? <p className="pointer-events-none absolute left-3 top-2 text-sm text-slate-400">{placeholder || "Write here…"}</p> : null}
           <div ref={ref} contentEditable suppressContentEditableWarning role="textbox" aria-label={label} aria-multiline="true"
+            onFocus={() => document.execCommand("defaultParagraphSeparator", false, "p")}
             className="institution-rich min-h-[110px] px-3 py-2 text-sm leading-6 text-text focus:outline-none"
             onInput={(e) => { const html = e.currentTarget.innerHTML; onChange(html); setEmpty(!textOfRich(html)); }} />
         </div>
