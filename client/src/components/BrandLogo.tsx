@@ -9,7 +9,7 @@ export default function BrandLogo({ size = "md", tone = "brand" }: { size?: "sm"
       </div>
       <div className="leading-tight">
         <div className={`${text} font-bold ${titleColor}`}>BIG SCHOOLS</div>
-        <div className={`text-[10px] uppercase tracking-widest ${subColor}`}>The Complete School Operating System</div>
+        <div className={`${size === "sm" ? "hidden min-[420px]:block " : ""}text-[10px] uppercase tracking-widest ${subColor}`}>The Complete School Operating System</div>
       </div>
     </div>
   );

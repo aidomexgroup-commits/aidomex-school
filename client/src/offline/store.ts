@@ -264,6 +264,7 @@ export class OfflineStore {
     const ent = await this.getEntitlement();
     if (!ent.snapshot || ent.state === "invalid") throw new OfflineError("No valid subscription snapshot is stored on this device.", "ENTITLEMENT_INVALID");
     if (ent.state === "suspended") throw new OfflineError("This school's subscription is suspended. Records are read-only.", "SUBSCRIPTION_SUSPENDED");
+    if (ent.state === "pending") throw new OfflineError("The subscription has not started yet. Check that the date and time of this computer are right.", "SUBSCRIPTION_NOT_STARTED");
     if (!ent.canWrite) throw new OfflineError("The subscription has expired. Records are read-only until it is renewed online.", "SUBSCRIPTION_EXPIRED");
     if (!ent.snapshot.modules.includes(module)) {
       throw new OfflineError(`Your ${ent.snapshot.planName} subscription does not include this module.`, "ENTITLEMENT_REQUIRED");

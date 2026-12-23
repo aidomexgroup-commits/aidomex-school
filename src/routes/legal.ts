@@ -51,7 +51,9 @@ app.post("/accept", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const membership = c.get("membership");
   const role = user.isPlatformAdmin ? "owner" : membership?.role || null;
-  const requiredIds = requiredDocsForRole(role);
+  // Only what is still missing: documents accepted earlier, perhaps in another
+  // role or school, are not on the person's screen and must not block them.
+  const requiredIds = (await pendingLegalDocs(c.env.DB, user.id, role)).map((d) => d.id);
   const body = await c.req.json().catch(() => null);
   const check = validateLegalAcceptance(body, requiredIds);
   if (!check.ok) {

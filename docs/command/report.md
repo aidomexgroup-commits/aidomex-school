@@ -104,8 +104,7 @@ The parent journey failed once because of a real fault, listed below.
 
 ## 5. Unfinished work
 
-- School portals, Stages 5 to 7: parent and teacher dashboards, the repair of
-  `&amp;nbsp;` on school pages, and the final proof. Parents have a simple portal today.
+- School portals were finished later: see `docs/iam/02-report.md`.
 - The desktop app has no version of the new pages.
 - Texts for the lawyer: `docs/command/monitoring-policy-texts.md`, and support
   messages, limits and appeals in the Privacy Policy and Terms.

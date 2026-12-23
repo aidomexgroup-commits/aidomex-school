@@ -26,6 +26,22 @@ const REFERENCES: Record<string, string> = {
   // People are checked against active memberships, never against all accounts.
   teacherUserId: "members", recipientUserId: "members", coachUserId: "members", invigilatorUserId: "members",
 };
+/** Fields these routes cannot work without. Missing ones used to end in a server error. */
+export const REQUIRED: Record<string, string[]> = {
+  "POST /api/org/calendar-events": ["startDate"],
+  "POST /api/curriculum/school-mappings": ["frameworkId"],
+  "POST /api/finance/payment-plans": ["invoiceId"],
+  "POST /api/finance/refunds": ["paymentIntentId"],
+  "POST /api/finance/contracts": ["staffId", "startDate"],
+  "POST /api/finance/leave": ["staffId", "startDate", "endDate"],
+  "POST /api/ops/library/copies": ["bookId"],
+  "POST /api/ops/library/loans": ["copyId", "borrowerId", "dueDate"],
+  "POST /api/opsx/transport/allocate": ["studentId", "routeId"],
+  "POST /api/opsx/boarding/rooms": ["houseId"],
+  "POST /api/opsx/boarding/allocate": ["studentId", "roomId"],
+  "POST /api/opsx/health": ["studentId"],
+  "POST /api/opsx/clubs": ["studentId"],
+};
 const SCOPE_TABLES: Record<string, string> = { campus: "campuses", department: "departments", class: "classes", subject: "subjects" };
 const MAX_ITEMS = 2000;
 
@@ -63,12 +79,14 @@ function collect(body: any): { refs: Map<string, Set<string>>; error?: string } 
  * Every record named in the body must belong to the active school, and for
  * people limited to classes, every class and student must be one of theirs.
  */
-async function checkReferences(c: Ctx, rule: Rule): Promise<Response | null> {
+async function checkReferences(c: Ctx, key: string, rule: Rule): Promise<Response | null> {
   if (["GET", "HEAD"].includes(c.req.method)) return null;
   if (rule.kind === "permission" && rule.form) return null;
   const tenantId = c.get("tenant")!.tenantId;
   // Parsed whatever the Content-Type says, because the handlers do the same.
   const body = await c.req.json().catch(() => null);
+  const missing = (REQUIRED[key] || []).filter((f) => body?.[f] === undefined || body[f] === null || body[f] === "");
+  if (missing.length) return c.json({ error: `missing: ${missing.join(", ")}`, code: "missing_field" }, 400);
   const { refs, error } = collect(body);
   if (error) return c.json({ error }, 400);
 
@@ -148,5 +166,5 @@ export async function accessControl(c: Ctx, next: any) {
       : c.json({ error: "forbidden: no active membership for this school", code: "no_active_membership" }, 403);
   }
   if (rule.kind === "permission" && !can(access, ...rule.anyOf)) return c.json({ error: "forbidden" }, 403);
-  return limitedRefusal(c, key, true) || (await checkReferences(c, rule)) || next();
+  return limitedRefusal(c, key, true) || (await checkReferences(c, key, rule)) || next();
 }

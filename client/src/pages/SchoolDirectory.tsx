@@ -110,14 +110,14 @@ export default function SchoolDirectory() {
   return (
     <div className="min-h-screen bg-muted">
       <header className="border-b border-border bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 md:px-8">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5 md:px-8">
           <Link to="/" className="shrink-0" aria-label="BIG SCHOOLS home">
             <BrandLogo size="sm" tone="brand" />
           </Link>
           <nav aria-label="Directory header" className="flex items-center gap-2 text-sm">
             <Link to="/" className="hidden rounded-lg px-3 py-2 font-medium text-text-muted hover:bg-brand-soft hover:text-brand sm:inline-flex">Home</Link>
-            <Link to="/login" className="rounded-lg px-3 py-2 font-medium text-brand hover:bg-brand-soft">Sign in</Link>
-            <Link to="/register" className="rounded-lg bg-brand px-4 py-2 font-semibold text-white hover:bg-brand-dark">Register school</Link>
+            <Link to="/login" className="whitespace-nowrap rounded-lg px-3 py-2 font-medium text-brand hover:bg-brand-soft">Sign in</Link>
+            <Link to="/register" className="whitespace-nowrap rounded-lg bg-brand px-4 py-2 font-semibold text-white hover:bg-brand-dark">Register school</Link>
           </nav>
         </div>
       </header>

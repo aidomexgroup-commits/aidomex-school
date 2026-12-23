@@ -72,6 +72,23 @@ describe("sign-in at a school", () => {
 });
 
 describe("schools and roles", () => {
+  it("asks somebody with a new role only for the documents still missing, and accepts them", async () => {
+    const s = await addTeacher(env, A, "promoted@test.local", "teacher");
+    const h = { Authorization: `Bearer ${s.token}`, "X-Tenant-Slug": A.slug, "Content-Type": "application/json" };
+    const pending = async () => ((await (await workerFetch(env, "http://localhost/api/legal/status", { headers: h })).json()) as any).pending as { id: string; version: string }[];
+    const accept = async (documents: any[]) => (await workerFetch(env, "http://localhost/api/legal/accept", { method: "POST", headers: h, body: JSON.stringify({ legalAcceptance: { accepted: true, documents } }) })).status;
+    const first = await pending();
+    expect(await accept(first)).toBe(200);
+    expect(await pending()).toEqual([]);
+    await env.DB.prepare("UPDATE memberships SET role='admin' WHERE user_id=?").bind(s.userId).run();
+    const more = await pending();
+    expect(more.length).toBeGreaterThan(1);
+    expect(more.filter((d) => first.some((f) => f.id === d.id))).toEqual([]);
+    expect(await accept(more.slice(1))).toBe(400);
+    expect(await accept(more)).toBe(200);
+    expect(await pending()).toEqual([]);
+  });
+
   it("lists only active memberships in open schools", async () => {
     const user = await addTeacher(env, A, "both@test.local", "teacher");
     await q("INSERT INTO memberships (id,tenant_id,user_id,role,status) VALUES ('m2',?,?,'parent','active')", B.tenantId, user.userId);
