@@ -10,6 +10,7 @@ export type Env = {
   RESEND_API_KEY?: string;
   APP_URL?: string;
   PAYMENT_WEBHOOK_SECRET?: string;
+  TURNSTILE_SECRET?: string;
 };
 
 export type Role =

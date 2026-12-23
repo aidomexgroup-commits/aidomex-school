@@ -1,0 +1,153 @@
+{
+  "collection": "guest-landing-discovery",
+  "note": "Source photographs supplied locally in ~/school/assets and copied without modification. Optimized WebP derivatives generated from these sources.",
+  "images": [
+    {
+      "name": "school-courtyard",
+      "source": "school-courtyard.png",
+      "files": [
+        "/assets/images/discovery/school-courtyard-480.webp",
+        "/assets/images/discovery/school-courtyard-768.webp",
+        "/assets/images/discovery/school-courtyard-1280.webp",
+        "/assets/images/discovery/school-courtyard-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    },
+    {
+      "name": "early-learning-playtime",
+      "source": "early-learning-playtime.png",
+      "files": [
+        "/assets/images/discovery/early-learning-playtime-480.webp",
+        "/assets/images/discovery/early-learning-playtime-768.webp",
+        "/assets/images/discovery/early-learning-playtime-1280.webp",
+        "/assets/images/discovery/early-learning-playtime-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    },
+    {
+      "name": "school-soccer-match",
+      "source": "school-soccer-match.png",
+      "files": [
+        "/assets/images/discovery/school-soccer-match-480.webp",
+        "/assets/images/discovery/school-soccer-match-768.webp",
+        "/assets/images/discovery/school-soccer-match-1280.webp",
+        "/assets/images/discovery/school-soccer-match-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    },
+    {
+      "name": "computer-lab",
+      "source": "computer-lab.png",
+      "files": [
+        "/assets/images/discovery/computer-lab-480.webp",
+        "/assets/images/discovery/computer-lab-768.webp",
+        "/assets/images/discovery/computer-lab-1280.webp",
+        "/assets/images/discovery/computer-lab-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    },
+    {
+      "name": "chemistry-lab",
+      "source": "chemistry-lab.png",
+      "files": [
+        "/assets/images/discovery/chemistry-lab-480.webp",
+        "/assets/images/discovery/chemistry-lab-768.webp",
+        "/assets/images/discovery/chemistry-lab-1280.webp",
+        "/assets/images/discovery/chemistry-lab-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    },
+    {
+      "name": "nursing-midwifery-training",
+      "source": "nursing-midwifery-training.png",
+      "files": [
+        "/assets/images/discovery/nursing-midwifery-training-480.webp",
+        "/assets/images/discovery/nursing-midwifery-training-768.webp",
+        "/assets/images/discovery/nursing-midwifery-training-1280.webp",
+        "/assets/images/discovery/nursing-midwifery-training-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    },
+    {
+      "name": "vocational-electrical-training",
+      "source": "vocational-electrical-training.png",
+      "files": [
+        "/assets/images/discovery/vocational-electrical-training-480.webp",
+        "/assets/images/discovery/vocational-electrical-training-768.webp",
+        "/assets/images/discovery/vocational-electrical-training-1280.webp",
+        "/assets/images/discovery/vocational-electrical-training-1672.webp"
+      ],
+      "widths": [
+        480,
+        768,
+        1280,
+        1672
+      ],
+      "dimensions": {
+        "width": 1672,
+        "height": 941
+      },
+      "format": "webp"
+    }
+  ]
+}

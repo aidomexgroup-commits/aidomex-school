@@ -6,6 +6,7 @@ const links = [
   { label: "Home", href: "#home" },
   { label: "Features", href: "#features" },
   { label: "Institutions", href: "#institutions" },
+  { label: "Pricing", href: "#pricing" },
   { label: "About", href: "#about" },
   { label: "Contact", href: "mailto:info@bigschools.space" },
 ];

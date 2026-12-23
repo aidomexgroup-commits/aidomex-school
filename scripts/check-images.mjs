@@ -103,6 +103,26 @@ while ((hm = htmlImgRegex.exec(html)) !== null) {
   }
 }
 
+// Guest discovery photography: each source PNG and every responsive WebP.
+const discoveryDir = path.join(PUBLIC, "assets/images/discovery");
+const discoveryNames = [
+  "school-courtyard",
+  "early-learning-playtime",
+  "school-soccer-match",
+  "computer-lab",
+  "chemistry-lab",
+  "nursing-midwifery-training",
+  "vocational-electrical-training",
+];
+for (const name of discoveryNames) {
+  const source = path.join(discoveryDir, `${name}.png`);
+  if (!fs.existsSync(source)) missing.push(source.replace(ROOT + "/", ""));
+  for (const w of [480, 768, 1280, 1672]) {
+    const file = path.join(discoveryDir, `${name}-${w}.webp`);
+    if (!fs.existsSync(file)) missing.push(file.replace(ROOT + "/", ""));
+  }
+}
+
 if (missing.length > 0) {
   console.error("Missing public images:");
   for (const m of missing) console.error("  " + m);

@@ -6,7 +6,7 @@ const institutions = [
   { title: "Secondary schools", desc: "Institutions running admissions, timetables, grading, finance and multi-role staff teams." },
   { title: "Vocational and technical", desc: "Training centres that organise courses, practical assessments and learner portfolios." },
   { title: "Colleges and universities", desc: "Tertiary institutions that need structured faculties, programmes and student records." },
-  { title: "Multi-campus groups", desc: "School groups that need separate, isolated workspaces for each campus under one group." },
+  { title: "Multi-campus groups", desc: "Multi-campus groups can have a separate workspace for each campus." },
 ];
 
 export default function InstitutionsSection() {

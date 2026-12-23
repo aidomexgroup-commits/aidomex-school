@@ -25,6 +25,8 @@ export default function Students() {
     } catch (e: any) { setErr(e.message); }
   };
 
+  const classMap = classes.reduce((m, c) => { m[c.id] = c.name; return m; }, {} as Record<string, string>);
+
   return (
     <div className="space-y-6">
       <div>
@@ -35,7 +37,7 @@ export default function Students() {
         <form onSubmit={add} className="grid md:grid-cols-5 gap-2">
           <Input placeholder="First name" value={form.firstName} onChange={e=>setForm({...form,firstName:e.target.value})} />
           <Input placeholder="Last name" value={form.lastName} onChange={e=>setForm({...form,lastName:e.target.value})} />
-          <Input placeholder="Admission no" value={form.admissionNo} onChange={e=>setForm({...form,admissionNo:e.target.value})} />
+          <Input placeholder="Admission no (auto)" value={form.admissionNo} onChange={e=>setForm({...form,admissionNo:e.target.value})} />
           <select className="rounded-lg border border-border bg-white px-3 py-2 text-sm" value={form.classId} onChange={e=>setForm({...form,classId:e.target.value})}>
             <option value="">Class</option>
             {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -50,7 +52,7 @@ export default function Students() {
           <tbody>
             {students.length === 0 && <tr><td colSpan={4} className="p-6 text-center text-text-muted">No students yet.</td></tr>}
             {students.map(s => (
-              <tr key={s.id} className="border-t border-border"><td className="p-3">{s.first_name} {s.last_name}</td><td className="p-3">{s.admission_no}</td><td className="p-3">{s.class_id || "—"}</td><td className="p-3">{s.status}</td></tr>
+              <tr key={s.id} className="border-t border-border"><td className="p-3">{s.first_name} {s.last_name}</td><td className="p-3">{s.admission_no}</td><td className="p-3">{s.class_name || classMap[s.class_id] || s.class_id || "—"}</td><td className="p-3">{s.status}</td></tr>
             ))}
           </tbody>
         </table>

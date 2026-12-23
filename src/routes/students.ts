@@ -20,18 +20,18 @@ app.get("/", async (c) => {
   const membership = c.get("membership")!;
   const q = c.req.query("q");
   const classId = c.req.query("classId");
-  let sql = "SELECT * FROM students WHERE tenant_id = ?";
+  let sql = "SELECT s.*, c.name AS class_name FROM students s LEFT JOIN classes c ON c.id = s.class_id WHERE s.tenant_id = ?";
   const params: any[] = [t.tenantId];
   // Teachers and other scoped roles only see learners in their assigned classes.
   const scope = await getScopeEnvelope(c.env.DB, t.tenantId, user.id, membership.role);
   if (!scope.tenantWide) {
     if (!scope.classes.length) return c.json({ students: [] });
-    sql += ` AND class_id IN (${scope.classes.map(() => "?").join(",")})`;
+    sql += ` AND s.class_id IN (${scope.classes.map(() => "?").join(",")})`;
     params.push(...scope.classes);
   }
-  if (classId) { sql += " AND class_id = ?"; params.push(classId); }
-  if (q) { sql += " AND (first_name LIKE ? OR last_name LIKE ? OR admission_no LIKE ?)"; const like = `%${q}%`; params.push(like, like, like); }
-  sql += " ORDER BY last_name, first_name LIMIT 200";
+  if (classId) { sql += " AND s.class_id = ?"; params.push(classId); }
+  if (q) { sql += " AND (s.first_name LIKE ? OR s.last_name LIKE ? OR s.admission_no LIKE ?)"; const like = `%${q}%`; params.push(like, like, like); }
+  sql += " ORDER BY s.last_name, s.first_name LIMIT 200";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ students: rows });
 });
@@ -65,8 +65,17 @@ app.post("/", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid input", details: parsed.error.flatten() }, 400);
   const d = parsed.data;
   const id = newId("stu");
+  // Auto-generate admission number if not provided.
+  let admissionNo = d.admissionNo?.trim() || null;
+  if (!admissionNo) {
+    const tenantInitial = (t.name || "").trim().charAt(0).toUpperCase() || "X";
+    const countRow = await first<any>(c.env.DB, "SELECT COUNT(*) AS c FROM students WHERE tenant_id=?", [t.tenantId]);
+    const serial = (Number(countRow?.c || 0) + 1).toString().padStart(3, "0");
+    const year = String(new Date().getFullYear()).slice(-2);
+    admissionNo = `B${tenantInitial}${serial}${year}`;
+  }
   await run(c.env.DB, "INSERT INTO students (id, tenant_id, admission_no, first_name, last_name, date_of_birth, gender, class_id) VALUES (?,?,?,?,?,?,?,?)",
-    [id, t.tenantId, d.admissionNo || null, d.firstName, d.lastName, d.dateOfBirth || null, d.gender || null, d.classId || null]);
+    [id, t.tenantId, admissionNo, d.firstName, d.lastName, d.dateOfBirth || null, d.gender || null, d.classId || null]);
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "student.created", targetType: "student", targetId: id });
   return c.json({ id }, 201);

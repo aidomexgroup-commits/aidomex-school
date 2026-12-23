@@ -108,3 +108,64 @@ export const approvedSrcSet = (image: typeof approvedHero) =>
 
 export const approvedFallbackSrc = (image: typeof approvedHero) =>
   `${APPROVED_BASE}/approved-campus-${image.widths[image.widths.length - 1]}.webp`;
+
+/**
+ * Seven locally supplied education photographs used on the guest landing page.
+ * Originals are preserved in `public/assets/images/discovery/*.png`; delivery
+ * uses the WebP derivatives below. All sources are 1672 x 941 pixels.
+ */
+export type DiscoveryImage = {
+  name: string;
+  widths: number[];
+  width: number;
+  height: number;
+  alt: string;
+};
+
+const DISCOVERY_BASE = "/assets/images/discovery";
+const discoveryWidths = [480, 768, 1280, 1672];
+
+const discovery = (name: string, alt: string): DiscoveryImage => ({
+  name,
+  widths: discoveryWidths,
+  width: 1672,
+  height: 941,
+  alt,
+});
+
+export const discoveryImages = {
+  courtyard: discovery(
+    "school-courtyard",
+    "Sunlit school courtyard with learners walking between modern campus buildings",
+  ),
+  earlyLearning: discovery(
+    "early-learning-playtime",
+    "Young children enjoying guided play-based early learning activities",
+  ),
+  soccer: discovery(
+    "school-soccer-match",
+    "School learners playing a friendly football match on a campus field",
+  ),
+  computerLab: discovery(
+    "computer-lab",
+    "Students building practical digital skills in a bright computer laboratory",
+  ),
+  chemistryLab: discovery(
+    "chemistry-lab",
+    "A teacher and learners collaborating during a hands-on chemistry lesson",
+  ),
+  nursingTraining: discovery(
+    "nursing-midwifery-training",
+    "Healthcare trainees practising CPR on a training mannequin in a clinical class",
+  ),
+  electricalTraining: discovery(
+    "vocational-electrical-training",
+    "Vocational learners practising hands-on electrical installation and wiring",
+  ),
+};
+
+export const discoverySrcSet = (image: DiscoveryImage) =>
+  image.widths.map((w) => `${DISCOVERY_BASE}/${image.name}-${w}.webp ${w}w`).join(", ");
+
+export const discoveryFallbackSrc = (image: DiscoveryImage) =>
+  `${DISCOVERY_BASE}/${image.name}-${image.widths.includes(1280) ? 1280 : image.widths[image.widths.length - 1]}.webp`;

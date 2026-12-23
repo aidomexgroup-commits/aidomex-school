@@ -4,8 +4,9 @@ import Introduction from "../components/home/Introduction";
 import CapabilitiesSection from "../components/home/CapabilitiesSection";
 import InstitutionsSection from "../components/home/InstitutionsSection";
 import AdvantagesSection from "../components/home/AdvantagesSection";
-import PublicAccessSection from "../components/home/PublicAccessSection";
 import PricingSection from "../components/home/PricingSection";
+import EducationDiscovery from "../components/home/EducationDiscovery";
+import PublicAccessSection from "../components/home/PublicAccessSection";
 import FinalCta from "../components/home/FinalCta";
 import SiteFooter from "../components/home/SiteFooter";
 
@@ -18,8 +19,9 @@ export default function Landing() {
       <CapabilitiesSection />
       <InstitutionsSection />
       <AdvantagesSection />
-      <PublicAccessSection />
       <PricingSection />
+      <EducationDiscovery />
+      <PublicAccessSection />
       <FinalCta />
       <SiteFooter />
     </div>

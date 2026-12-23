@@ -81,21 +81,11 @@ body {
   height: 3px;
 }
 
-/* Approved campus photograph: full-bleed hero with a sophisticated multi-layer
-   overlay (bottom blend, left forest gradient, light overlay across the photo). */
+/* Guest landing hero. The courtyard photo is delivered as a responsive
+   <img> in Hero.tsx; this background colour is the graceful fallback. */
 .home-hero {
   position: relative;
-  min-height: min(88vh, 940px);
-  background-image:
-    linear-gradient(to bottom, rgba(18, 61, 50, 0.25) 0%, transparent 60%),
-    url("/assets/approved/approved-campus-1280.webp");
-  background-size: cover;
-  background-position: center center;
-  background-repeat: no-repeat;
-}
-
-@media (max-width: 768px) {
-  .home-hero { background-position: 60% center; }
+  background-color: #092C70;
 }
 
 /* Sidebar navigation colour contract (Big Schools navy + gold design system).

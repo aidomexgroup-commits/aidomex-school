@@ -2,8 +2,8 @@ import Icon from "./Icon";
 import { SectionHeading } from "./primitives";
 
 const advantages = [
-  { icon: "shield" as const, title: "Strict school isolation", desc: "Each school has its own workspace, users, records and settings, with access controlled per role." },
-  { icon: "graduationCap" as const, title: "Branded school documents", desc: "Report cards, receipts and letters carry your school name, emblem and details." },
+  { icon: "shield" as const, title: "Strict school isolation", desc: "Each school has its own workspace. Users, records and settings are separate for each school." },
+  { icon: "graduationCap" as const, title: "Branded school documents", desc: "Report cards, receipts and letters carry the school's name and emblem." },
   { icon: "file" as const, title: "Clear records and audit trail", desc: "Important actions are recorded so administrators can see who changed what and when." },
   { icon: "portal" as const, title: "Built for every role", desc: "Owners, head teachers, bursars, teachers and parents each get a focused view of what they need." },
   { icon: "bookOpen" as const, title: "Learning and public access", desc: "Publish admissions, public courses and school contact details so families can engage online." },

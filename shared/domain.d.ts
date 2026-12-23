@@ -110,3 +110,11 @@ export function validateEntityPayload(entityType: string, payload: unknown, opts
 export function diffFields(base: unknown, next: unknown): string[];
 export function decideConflict(entityType: string, input: { base: Record<string, any> | null; local: Record<string, any>; server: Record<string, any> }): { action: 'apply' | 'merge' | 'conflict' | 'duplicate'; payload?: Record<string, any>; fields?: string[]; reason?: string };
 export function makeReceiptNo(deviceCode: string, seq: number): string;
+
+export const EXAM_BODIES: Record<string, { name: string; exams: Record<string, { label: string; level: string; pattern?: RegExp }> }>;
+
+export function examBodies(): string[];
+
+export function examTypesForBody(body: string): string[];
+
+export function isValidIndexNumber(body: string, examType: string, indexNumber: string): boolean;
