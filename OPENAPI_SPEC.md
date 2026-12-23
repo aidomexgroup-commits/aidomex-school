@@ -55,6 +55,11 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 
 ## Communication & portals (Phase 5)
 - /comm/announcements, /comm/messages
+- GET /portal/parent/overview?date=, /portal/parent/receipts, /portal/parent/reports|homework|timetable?studentId= (approved children only)
+- GET /portal/reports/:id and /portal/reports/:id/pdf (published report cards with published marks), GET /portal/profile
+- GET /teacher/overview?date=, /teacher/classes, /teacher/students?classId=&q=, /teacher/timetable (assigned classes only)
+- GET, POST /teacher/assignments, GET, PUT, DELETE /teacher/assignments/:id, POST /teacher/assignments/:id/marks {records: [{studentId, handedIn, score, feedback}]}
+- GET /grading/assessments/:id/sheet, POST /grading/report-cards/class {classId, termId, action: prepare|publish}, GET, POST /school/terms
 - /portal/parent/children, /portal/parent/invoices, /portal/students/:id/attendance, /portal/student/me
 
 ## LMS (Phase 6)

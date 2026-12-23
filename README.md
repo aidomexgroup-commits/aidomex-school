@@ -34,6 +34,7 @@ The old seeded administrator has no special access and its published password no
 ## Access to a school
 - Parents ask on the school's page. An owner or administrator decides in `/people`, picks the child and writes how they checked. Removing the last child closes the parent's access.
 - Staff join only by invitation (single use, 7 days, one address). Pausing or ending access works at the next request, and one active administrator always stays.
+- Parents work in `/parent`, teachers in `/teacher`. Teachers enter marks and send them to the school; an owner or administrator publishes marks and report cards in `/grading`. After that a mark changes only through a correction with a reason.
 - Reports: `docs/command/report.md` (tests, deployment, backup and undo).
 
 ## Key endpoints

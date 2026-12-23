@@ -88,7 +88,7 @@ describe("schools and roles", () => {
     await q("INSERT INTO guardians (id,tenant_id,student_id,full_name,user_id,link_status) VALUES ('g1',?,'kid1','P',?,'approved')", A.tenantId, user.userId);
     expect((await call(user.token, null, "GET", "/access/schools")).json.schools[0].roles).toEqual(["teacher", "parent"]);
     const { views } = (await call(user.token, "alpha", "GET", "/access/menu")).json;
-    expect(views.map((v: any) => [v.role, v.home])).toEqual([["teacher", "/dashboard"], ["parent", "/parent"]]);
+    expect(views.map((v: any) => [v.role, v.home])).toEqual([["teacher", "/teacher"], ["parent", "/parent"]]);
     expect(views[0].menu.map((m: any) => m.to)).not.toContain("/parent");
     expect(views[1].menu.map((m: any) => m.to)).not.toContain("/students");
     // The view is not a right: asking for one changes nothing on the server.

@@ -8,6 +8,7 @@ export const PAGES = [
   "/register", "/register/parent", "/accept-invitation", "/home", "/dashboard", "/students", "/attendance", "/fees", "/payments", "/settings",
   "/org", "/onboarding", "/institution-setup", "/institution", "/workforce", "/people", "/academics", "/operations", "/finance", "/parent", "/student",
   "/analytics", "/lms", "/grading", "/report-card/:id", "/mfa", "/support", "/communications",
+  "/parent/children", "/parent/attendance", "/parent/reports", "/parent/homework", "/parent/timetable", "/parent/fees", "/parent/receipts", "/parent/reports/:id", "/teacher", "/teacher/classes", "/teacher/students", "/teacher/attendance", "/teacher/assignments", "/teacher/timetable", "/teacher/assessments", "/announcements", "/profile",
 ];
 export const BROWSERS = ["Chrome", "Edge", "Firefox", "Opera", "Safari", "Samsung Internet", "Other"];
 export const DEVICES = ["phone", "tablet", "computer"];

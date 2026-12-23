@@ -30,8 +30,11 @@ const ROLE_NAMES: Record<string, string> = {
 /** Pages that are opened from another page and so have no menu entry of their own. */
 const PARENT_PAGES: [RegExp, string[]][] = [
   [/^\/institution$/, ["/institution-setup"]],
-  [/^\/report-card\//, ["/grading", "/parent", "/student"]],
+  [/^\/report-card\//, ["/grading"]],
+  [/^\/parent\/reports\//, ["/parent/reports"]],
 ];
+/** Where a teacher finds what a school-wide page shows, for bookmarks and older links. */
+const TEACHING_PAGE: Record<string, string> = { "/dashboard": "/teacher", "/students": "/teacher/students", "/attendance": "/teacher/attendance", "/grading": "/teacher/assessments" };
 function opens(menu: MenuItem[], path: string): boolean {
   const from = PARENT_PAGES.find(([p]) => p.test(path))?.[1] || [path];
   return menu.some((i) => from.includes(i.to));
@@ -151,7 +154,7 @@ export default function AppShell() {
       <div key={section}>
         <p className="nav-section px-4 pt-4 text-[10px] font-semibold uppercase tracking-widest">{section}</p>
         {visibleItems.filter((i) => i.section === section).map((i) => (
-          <NavLink key={i.to} entry={i} active={location.pathname === i.to} />
+          <NavLink key={i.to} entry={i} active={location.pathname === i.to || !!PARENT_PAGES.find(([p]) => p.test(location.pathname))?.[1].includes(i.to)} />
         ))}
       </div>
     ));
@@ -166,6 +169,7 @@ export default function AppShell() {
       return <NoSchool slug={requestedSchool || tenantSlug} reason={workspace.reason} schools={schools} onOpen={(slug) => switchTo(slug, schools.find((s) => s.slug === slug)?.roles[0] || "")} />;
     }
     if (path === "/home") return <Navigate to={preferred?.home || "/mfa"} replace />;
+    if (!opens(allItems, path) && TEACHING_PAGE[path] && opens(allItems, TEACHING_PAGE[path])) return <Navigate to={TEACHING_PAGE[path] + location.search} replace />;
     if (!opens(allItems, path)) {
       return (
         <div className="mx-auto max-w-xl rounded-lg border border-border bg-white p-6">
@@ -245,9 +249,9 @@ export default function AppShell() {
                 className="w-56 rounded-lg border border-border bg-muted py-2 pl-9 pr-3 text-sm text-text outline-none focus:border-brand"
               />
             </div>
-            <button aria-label="Notifications" className="rounded-lg p-2 text-text-muted hover:bg-brand-soft" title="Notifications">
+            {opens(allItems, "/announcements") && <Link to="/announcements" aria-label="Announcements" className="rounded-lg p-2 text-text-muted hover:bg-brand-soft" title="Announcements">
               <Icon name="bell" className="h-5 w-5" />
-            </button>
+            </Link>}
             <Link to={path === "/support" ? "/support" : `/support?from=${encodeURIComponent(path)}`} aria-label="Help and support" className="rounded-lg p-2 text-text-muted hover:bg-brand-soft" title="Help and support">
               <Icon name="help" className="h-5 w-5" />
             </Link>

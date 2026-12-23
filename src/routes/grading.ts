@@ -2,17 +2,12 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { audit } from "../lib/audit";
-import { z } from "zod";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
-import { classScope, inClassScope, scopeSql, studentScopeSql } from "../lib/access";
+import { can, classScope, inClassScope, scopeSql, studentScopeSql } from "../lib/access";
+import { ENROLLED } from "../lib/teaching";
+import { loadReport, pdfResponse, safeColour } from "../lib/report-card";
 
 function esc(s: any): string { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
-
-/** The colour goes into a style block, so anything but #rrggbb is replaced. */
-function safeColour(value: unknown): string {
-  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#1e3a8a";
-}
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 app.use("*", async (c, next) => { const r = requireAuth(c); if (r) return r; const t = requireTenant(c); if (t) return t; await next(); });
@@ -85,8 +80,13 @@ app.get("/assessments", async (c) => {
   const classId = c.req.query("classId");
   const subjectId = c.req.query("subjectId");
   const termId = c.req.query("termId");
-  let sql = "SELECT a.*, c.name as class_name, s.name as subject_name FROM assessments a LEFT JOIN classes c ON c.id=a.class_id LEFT JOIN subjects s ON s.id=a.subject_id WHERE a.tenant_id=?";
-  const params: any[] = [t.tenantId];
+  const userId = c.get("user")!.id;
+  let sql = `SELECT a.*, c.name as class_name, s.name as subject_name, te.name as term_name,
+      (SELECT COUNT(*) FROM assessment_results r WHERE r.assessment_id=a.id AND r.raw_mark IS NOT NULL) AS marked,
+      (SELECT COUNT(*) FROM students st WHERE st.tenant_id=a.tenant_id AND st.class_id=a.class_id AND ${ENROLLED("st")}) AS learners,
+      (a.teacher_user_id IS ? OR EXISTS (SELECT 1 FROM class_subjects cs WHERE cs.tenant_id=a.tenant_id AND cs.class_id=a.class_id AND cs.subject_id=a.subject_id AND cs.teacher_user_id=?)) AS mine
+    FROM assessments a LEFT JOIN classes c ON c.id=a.class_id LEFT JOIN subjects s ON s.id=a.subject_id LEFT JOIN terms te ON te.id=a.term_id WHERE a.tenant_id=?`;
+  const params: any[] = [userId, userId, t.tenantId];
   if (classId) { sql += " AND a.class_id=?"; params.push(classId); }
   if (subjectId) { sql += " AND a.subject_id=?"; params.push(subjectId); }
   if (termId) { sql += " AND a.term_id=?"; params.push(termId); }
@@ -120,6 +120,23 @@ app.post("/assessments", async (c) => {
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "assessment.created", targetType: "assessment", targetId: id });
   return c.json({ id }, 201);
 });
+/** One assessment with every learner of its class, for entering, checking and correcting marks. */
+app.get("/assessments/:id/sheet", async (c) => {
+  const t = c.get("tenant")!;
+  const a = await first<any>(c.env.DB, `SELECT a.*, c.name AS class_name, s.name AS subject_name, te.name AS term_name FROM assessments a
+     LEFT JOIN classes c ON c.id=a.class_id LEFT JOIN subjects s ON s.id=a.subject_id LEFT JOIN terms te ON te.id=a.term_id WHERE a.tenant_id=? AND a.id=?`, [t.tenantId, c.req.param("id")]);
+  if (!a) return c.json({ error: "not found" }, 404);
+  if (!inClassScope(readScope(c), a.class_id)) return c.json({ error: "forbidden" }, 403);
+  const limit = studentScopeSql(readScope(c), t.tenantId, "s.id");
+  const learners = await all<any>(c.env.DB, `SELECT s.id, s.first_name, s.last_name, s.admission_no, r.id AS result_id, r.raw_mark, r.percentage, r.grade, r.teacher_comment, r.status
+     FROM students s LEFT JOIN assessment_results r ON r.student_id=s.id AND r.assessment_id=? AND r.tenant_id=s.tenant_id
+     WHERE s.tenant_id=? AND (r.id IS NOT NULL OR (s.class_id=? AND ${ENROLLED("s")}))${limit.sql} ORDER BY s.last_name, s.first_name`, [a.id, t.tenantId, a.class_id, ...limit.params]);
+  return c.json({
+    assessment: a, learners,
+    editable: !manage(c) && can(c.get("access"), "assessment.enter") && !LOCKED.has(a.status) && (await mayEnter(c, a)),
+    canPublish: !approve(c) && can(c.get("access"), "assessment.publish"),
+  });
+});
 app.put("/assessments/:id/status", async (c) => {
   const t = c.get("tenant")!;
   const r = manage(c); if (r) return r;
@@ -134,6 +151,10 @@ app.put("/assessments/:id/status", async (c) => {
     const rr = approve(c); if (rr) return rr;
   }
   await run(c.env.DB, "UPDATE assessments SET status=?, updated_at=? WHERE tenant_id=? AND id=?", [next, new Date().toISOString(), t.tenantId, existing.id]);
+  // The marks follow, so they stay locked even if the assessment is opened again.
+  if (next === "approved" || next === "published") {
+    await run(c.env.DB, `UPDATE assessment_results SET status=? WHERE tenant_id=? AND assessment_id=? AND status IN ('draft','submitted'${next === "published" ? ",'approved','corrected'" : ""})`, [next, t.tenantId, existing.id]);
+  }
   await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "assessment.status_changed", targetType: "assessment", targetId: existing.id, metadata: { from: existing.status, to: next } });
   return c.json({ ok: true });
 });
@@ -161,28 +182,35 @@ app.post("/results", async (c) => {
   if (!Number.isFinite(maxMarks) || maxMarks <= 0) return c.json({ error: "invalid max marks" }, 400);
   const records = Array.isArray(body?.records) ? body.records : [];
   if (records.length === 0) return c.json({ error: "no records" }, 400);
+  if (records.length > 500) return c.json({ error: "too many records" }, 400);
+  const ids = records.map((rec: any) => rec?.studentId);
+  if (ids.some((id: any) => !id)) return c.json({ error: "studentId required" }, 400);
+  if (new Set(ids).size !== ids.length) return c.json({ error: "a learner is listed twice" }, 400);
+  const known = new Map((await all<any>(c.env.DB, `SELECT s.id, s.class_id, r.id AS result_id, r.status FROM students s
+     LEFT JOIN assessment_results r ON r.student_id=s.id AND r.assessment_id=? AND r.tenant_id=s.tenant_id
+     WHERE s.tenant_id=? AND s.id IN (SELECT value FROM json_each(?))`, [assessment.id, t.tenantId, JSON.stringify(ids)])).map((s) => [s.id, s]));
+  const writes: D1PreparedStatement[] = [];
   for (const rec of records) {
-    if (!rec?.studentId) return c.json({ error: "studentId required" }, 400);
-    const student = await first<any>(c.env.DB, "SELECT id FROM students WHERE tenant_id=? AND id=?", [t.tenantId, rec.studentId]);
+    const student = known.get(rec.studentId);
     if (!student) return c.json({ error: "student not found" }, 404);
+    if (assessment.class_id && !student.result_id && student.class_id !== assessment.class_id) return c.json({ error: "this learner is not in the class of the assessment" }, 400);
     if (rec.rawMark !== null && rec.rawMark !== undefined) {
       const m = Number(rec.rawMark);
-      if (!Number.isFinite(m) || m < 0 || m > maxMarks) return c.json({ error: `invalid mark for ${rec.studentId}` }, 400);
+      if (rec.rawMark === "" || !Number.isFinite(m) || m < 0 || m > maxMarks) return c.json({ error: `invalid mark for ${rec.studentId}` }, 400);
     }
-    const existing = await first<any>(c.env.DB, "SELECT id, status FROM assessment_results WHERE tenant_id=? AND assessment_id=? AND student_id=?", [t.tenantId, body.assessmentId, rec.studentId]);
-    if (existing && LOCKED.has(existing.status)) {
-      return c.json({ error: `result locked for ${rec.studentId}` }, 409);
-    }
-    const pct = rec.rawMark === null || rec.rawMark === undefined ? null : (Number(rec.rawMark) / maxMarks) * 100;
+    if (LOCKED.has(student.status)) return c.json({ error: `result locked for ${rec.studentId}` }, 409);
+    const mark = rec.rawMark === null || rec.rawMark === undefined ? null : Number(rec.rawMark);
     const status = ["draft","submitted"].includes(rec.status) ? rec.status : "draft";
-    if (existing) {
-      await run(c.env.DB, "UPDATE assessment_results SET raw_mark=?, percentage=?, grade=?, teacher_comment=?, status=?, recorded_by=?, recorded_at=? WHERE tenant_id=? AND id=?",
-        [rec.rawMark ?? null, pct, rec.grade || null, rec.comment || null, status, user.id, new Date().toISOString(), t.tenantId, existing.id]);
-    } else {
-      await run(c.env.DB, "INSERT INTO assessment_results (id, tenant_id, assessment_id, student_id, raw_mark, percentage, grade, status, teacher_comment, recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [newId("res"), t.tenantId, body.assessmentId, rec.studentId, rec.rawMark ?? null, pct, rec.grade || null, status, rec.comment || null, user.id]);
-    }
+    // The lock is checked again while writing: the results may be approved in between.
+    writes.push(c.env.DB.prepare(`INSERT INTO assessment_results (id, tenant_id, assessment_id, student_id, raw_mark, percentage, grade, status, teacher_comment, recorded_by, recorded_at)
+       SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM assessments WHERE id=? AND status NOT IN ('approved','published'))
+       ON CONFLICT(tenant_id, assessment_id, student_id) DO UPDATE SET raw_mark=excluded.raw_mark, percentage=excluded.percentage, grade=excluded.grade, status=excluded.status,
+         teacher_comment=excluded.teacher_comment, recorded_by=excluded.recorded_by, recorded_at=excluded.recorded_at
+       WHERE assessment_results.status NOT IN ('approved','published','corrected')`)
+      .bind(newId("res"), t.tenantId, assessment.id, rec.studentId, mark, mark === null ? null : (mark / maxMarks) * 100, rec.grade || null, status, rec.comment || null, user.id, new Date().toISOString(), assessment.id));
   }
+  const saved = await c.env.DB.batch(writes);
+  if (saved.some((s) => !s.meta?.changes)) return c.json({ error: "assessment results are locked" }, 409);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "results.saved", targetType: "assessment", targetId: body.assessmentId, metadata: { count: records.length } });
   return c.json({ ok: true, count: records.length });
 });
@@ -243,10 +271,12 @@ app.get("/report-cards", async (c) => {
   const t = c.get("tenant")!;
   const studentId = c.req.query("studentId");
   const termId = c.req.query("termId");
-  let sql = "SELECT rc.*, s.first_name, s.last_name FROM report_cards rc JOIN students s ON s.id=rc.student_id WHERE rc.tenant_id=?";
+  const classId = c.req.query("classId");
+  let sql = "SELECT rc.*, s.first_name, s.last_name, te.name AS term_name FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN terms te ON te.id=rc.term_id WHERE rc.tenant_id=?";
   const params: any[] = [t.tenantId];
   if (studentId) { sql += " AND rc.student_id=?"; params.push(studentId); }
-  if (termId) { sql += " AND rc.term_id=?"; params.push(termId); }
+  if (termId) { sql += termId === "none" ? " AND rc.term_id IS NULL" : " AND rc.term_id=?"; if (termId !== "none") params.push(termId); }
+  if (classId) { sql += " AND rc.class_id=?"; params.push(classId); }
   const limit = studentScopeSql(readScope(c), t.tenantId, "rc.student_id");
   sql += limit.sql; params.push(...limit.params);
   sql += " ORDER BY rc.generated_at DESC";
@@ -271,6 +301,29 @@ app.post("/report-cards", async (c) => {
     [id, t.tenantId, body.studentId, body?.academicYearId || null, body?.termId || null, classId || null, body?.gradingSchemeId || null, "draft", user.id, body?.templateJson ? JSON.stringify(body.templateJson) : null]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "report_card.generated", targetType: "report_card", targetId: id });
   return c.json({ id }, 201);
+});
+/** For a whole class and term: make the missing report cards, or publish all of them. */
+app.post("/report-cards/class", async (c) => {
+  const t = c.get("tenant")!;
+  const r = approve(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  if (!body?.classId || !["prepare", "publish"].includes(body?.action)) return c.json({ error: "choose a class" }, 400);
+  const termId = body.termId || null;
+  const user = c.get("user")!;
+  let count = 0;
+  if (body.action === "prepare") {
+    const res = await run(c.env.DB, `INSERT INTO report_cards (id, tenant_id, student_id, academic_year_id, term_id, class_id, status, generated_by)
+       SELECT 'rc_' || lower(hex(randomblob(16))), s.tenant_id, s.id, (SELECT academic_year_id FROM terms WHERE id = ?), ?, s.class_id, 'draft', ?
+         FROM students s WHERE s.tenant_id = ? AND s.class_id = ? AND ${ENROLLED("s")}
+          AND NOT EXISTS (SELECT 1 FROM report_cards x WHERE x.tenant_id = s.tenant_id AND x.student_id = s.id AND x.term_id IS ? AND x.class_id IS s.class_id)`,
+      [termId, termId, user.id, t.tenantId, body.classId, termId]);
+    count = res.meta?.changes || 0;
+  } else {
+    const res = await run(c.env.DB, "UPDATE report_cards SET status='published' WHERE tenant_id=? AND class_id=? AND term_id IS ? AND status IN ('draft','approved')", [t.tenantId, body.classId, termId]);
+    count = res.meta?.changes || 0;
+  }
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: body.action === "publish" ? "report_cards.published" : "report_cards.prepared", targetType: "class", targetId: body.classId, metadata: { termId, count } });
+  return c.json({ ok: true, count });
 });
 app.put("/report-cards/:id/status", async (c) => {
   const t = c.get("tenant")!;
@@ -338,33 +391,27 @@ app.post("/exams/:id/entries", async (c) => {
   return c.json({ id }, 201);
 });
 
-// ---------- Report card data aggregation ----------
+// ---------- Report card: data, printable page and PDF ----------
+/** Loads a report card of a class in the caller's scope, or the refusal to send. */
+async function readable(c: any) {
+  const report = await loadReport(c.env.DB, c.get("tenant")!.tenantId, c.req.param("id"));
+  if (!report) return { refused: c.json({ error: "not found" }, 404) };
+  if (!inClassScope(readScope(c), report.reportCard.current_class_id)) return { refused: c.json({ error: "forbidden" }, 403) };
+  return { report };
+}
 app.get("/report-cards/:id/data", async (c) => {
-  const t = c.get("tenant")!;
-  const id = c.req.param("id");
-  const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, s.gender, cl.name as class_name FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
-  if (!rc) return c.json({ error: "not found" }, 404);
-  if (!inClassScope(readScope(c), rc.class_id)) return c.json({ error: "forbidden" }, 403);
-  // assessments in term for student's class
-  const assessments = await all<any>(c.env.DB, "SELECT a.*, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND a.term_id=? ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id]);
-  const evidence = await all<any>(c.env.DB, "SELECT lce.*, co.description as outcome_description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=? ORDER BY lce.recorded_at DESC", [t.tenantId, rc.student_id]);
-  const attendance = await first<any>(c.env.DB, "SELECT COUNT(*) as total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) as present FROM attendance WHERE tenant_id=? AND student_id=?", [t.tenantId, rc.student_id]);
-  return c.json({ reportCard: rc, assessments, competencyEvidence: evidence, attendance });
+  const { report, refused } = await readable(c);
+  return refused || c.json(report);
 });
-
-// ---------- Report card HTML (printable/PDF) ----------
+app.get("/report-cards/:id/pdf", async (c) => {
+  const { report, refused } = await readable(c);
+  return refused || pdfResponse(report!);
+});
 app.get("/report-cards/:id/html", async (c) => {
-  const t = c.get("tenant")!;
-  const id = c.req.param("id");
-  const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, cl.name as class_name, tn.name as school_name, tn.branding_json FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id JOIN tenants tn ON tn.id=rc.tenant_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
-  if (!rc) return c.json({ error: "not found" }, 404);
-  if (!inClassScope(readScope(c), rc.class_id)) return c.json({ error: "forbidden" }, 403);
-  const assessments = await all<any>(c.env.DB, "SELECT a.title, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND (a.term_id IS ? OR a.term_id=?) ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id, rc.term_id]);
-  const evidence = await all<any>(c.env.DB, "SELECT lce.rating, lce.evidence_type, co.description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=?", [t.tenantId, rc.student_id]);
-  const attendance = await first<any>(c.env.DB, "SELECT COUNT(*) as total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) as present FROM attendance WHERE tenant_id=? AND student_id=?", [t.tenantId, rc.student_id]);
-  let branding: any = {};
-  try { branding = rc.branding_json ? JSON.parse(rc.branding_json) : {}; } catch {}
-  const primary = safeColour(branding.primaryColor);
+  const { report, refused } = await readable(c);
+  if (refused) return refused;
+  const { reportCard: rc, assessments, competencyEvidence, attendance } = report!;
+  const primary = safeColour(rc.colour);
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Report Card</title>
 <style>
   body{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#1f2937;}
@@ -381,7 +428,7 @@ app.get("/report-cards/:id/html", async (c) => {
 </style></head><body>
 <div class="header">
   <div class="school">${esc(rc.school_name || "School")}</div>
-  <div class="motto">${esc(branding.motto || "")}</div>
+  <div class="motto">${esc(rc.motto)}</div>
   <div style="font-size:12px;margin-top:4px;">Academic Report Card</div>
 </div>
 <div class="info">
@@ -389,81 +436,19 @@ app.get("/report-cards/:id/html", async (c) => {
   <div><strong>Admission No:</strong> ${esc(rc.admission_no || "—")}</div>
   <div><strong>Class:</strong> ${esc(rc.class_name || "—")}</div>
   <div><strong>Status:</strong> ${esc(rc.status)}</div>
-  <div><strong>Attendance:</strong> ${attendance?.present || 0}/${attendance?.total || 0}</div>
+  <div><strong>Attendance:</strong> ${attendance.present}/${attendance.total}</div>
 </div>
 <div class="section">Assessment Results</div>
-<table><thead><tr><th>Assessment</th><th>Mark</th><th>%</th><th>Grade</th><th>Comment</th></tr></thead><tbody>
-${assessments.map((a:any) => `<tr><td>${esc(a.title)}</td><td>${esc(a.raw_mark ?? "—")}</td><td>${a.percentage != null ? Number(a.percentage).toFixed(1) : "—"}</td><td>${esc(a.grade || "—")}</td><td>${esc(a.teacher_comment || "")}</td></tr>`).join("")}
+<table><thead><tr><th>Subject</th><th>Assessment</th><th>Mark</th><th>%</th><th>Grade</th><th>Comment</th></tr></thead><tbody>
+${assessments.map((a:any) => `<tr><td>${esc(a.subject_name || "—")}</td><td>${esc(a.title)}</td><td>${esc(a.raw_mark ?? "—")}</td><td>${a.percentage != null ? Number(a.percentage).toFixed(1) : "—"}</td><td>${esc(a.grade || "—")}</td><td>${esc(a.teacher_comment || "")}</td></tr>`).join("")}
 </tbody></table>
 <div class="section">Competency Evidence</div>
 <ul style="font-size:13px;">
-${evidence.map((e:any) => `<li>${esc(e.description || e.outcome_id)} — ${esc(e.rating || "—")} (${esc(e.evidence_type)})</li>`).join("") || "<li>None recorded.</li>"}
+${competencyEvidence.map((e:any) => `<li>${esc(e.outcome_description || e.outcome_id)} — ${esc(e.rating || "—")} (${esc(e.evidence_type)})</li>`).join("") || "<li>None recorded.</li>"}
 </ul>
 <div class="footer">Generated by BIG SCHOOLS — The Complete School Operating System. Small footer trademark.</div>
-<script>window.onload=()=>{}</script>
 </body></html>`;
   return c.html(html);
-});
-
-// ---------- Report card PDF (binary) ----------
-app.get("/report-cards/:id/pdf", async (c) => {
-  const t = c.get("tenant")!;
-  const id = c.req.param("id");
-  const rc = await first<any>(c.env.DB, "SELECT rc.*, s.first_name, s.last_name, s.admission_no, s.class_id, cl.name as class_name, tn.name as school_name, tn.branding_json FROM report_cards rc JOIN students s ON s.id=rc.student_id LEFT JOIN classes cl ON cl.id=s.class_id JOIN tenants tn ON tn.id=rc.tenant_id WHERE rc.tenant_id=? AND rc.id=?", [t.tenantId, id]);
-  if (!rc) return c.json({ error: "not found" }, 404);
-  if (!inClassScope(readScope(c), rc.class_id)) return c.json({ error: "forbidden" }, 403);
-  const assessments = await all<any>(c.env.DB, "SELECT a.title, ar.raw_mark, ar.percentage, ar.grade, ar.teacher_comment FROM assessments a LEFT JOIN assessment_results ar ON ar.assessment_id=a.id AND ar.student_id=? WHERE a.tenant_id=? AND a.class_id=? AND (a.term_id IS ? OR a.term_id=?) ORDER BY a.created_at", [rc.student_id, t.tenantId, rc.class_id, rc.term_id, rc.term_id]);
-  const evidence = await all<any>(c.env.DB, "SELECT lce.rating, lce.evidence_type, co.description FROM learner_competency_evidence lce LEFT JOIN curriculum_outcomes co ON co.id=lce.outcome_id WHERE lce.tenant_id=? AND lce.student_id=?", [t.tenantId, rc.student_id]);
-  const attendance = await first<any>(c.env.DB, "SELECT COUNT(*) as total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) as present FROM attendance WHERE tenant_id=? AND student_id=?", [t.tenantId, rc.student_id]);
-  let branding: any = {};
-  try { branding = rc.branding_json ? JSON.parse(rc.branding_json) : {}; } catch {}
-  const primaryHex = safeColour(branding.primaryColor).slice(1);
-  const primary = rgb(parseInt(primaryHex.slice(0,2),16)/255, parseInt(primaryHex.slice(2,4),16)/255, parseInt(primaryHex.slice(4,6),16)/255);
-
-  const pdf = await PDFDocument.create();
-  const page = pdf.addPage([595.28, 841.89]); // A4
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  let y = 800;
-  const draw = (text: string, x: number, size = 11, f = font, color = rgb(0.12,0.12,0.12)) => { page.drawText(text, { x, y, size, font: f, color }); };
-  page.drawText(rc.school_name || "School", { x: 50, y, size: 18, font: bold, color: primary }); y -= 22;
-  page.drawText("Academic Report Card", { x: 50, y, size: 12, font: bold }); y -= 20;
-  const info = [
-    ["Student:", `${rc.first_name} ${rc.last_name}`],
-    ["Admission No:", rc.admission_no || "—"],
-    ["Class:", rc.class_name || "—"],
-    ["Status:", rc.status],
-    ["Attendance:", `${attendance?.present || 0}/${attendance?.total || 0}`],
-  ];
-  for (const [k, v] of info) { page.drawText(k, { x: 50, y, size: 10, font: bold }); page.drawText(String(v), { x: 150, y, size: 10, font }); y -= 14; }
-  y -= 6;
-  page.drawText("Assessment Results", { x: 50, y, size: 12, font: bold, color: primary }); y -= 16;
-  // header row
-  const cols = [50, 230, 280, 330, 380];
-  ["Assessment", "Mark", "%", "Grade", "Comment"].forEach((h, i) => page.drawText(h, { x: cols[i], y, size: 9, font: bold }));
-  y -= 12;
-  for (const a of assessments) {
-    page.drawText(String(a.title || "").slice(0, 28), { x: cols[0], y, size: 9, font });
-    page.drawText(String(a.raw_mark ?? "—"), { x: cols[1], y, size: 9, font });
-    page.drawText(a.percentage != null ? Number(a.percentage).toFixed(1) : "—", { x: cols[2], y, size: 9, font });
-    page.drawText(String(a.grade || "—"), { x: cols[3], y, size: 9, font });
-    page.drawText(String(a.teacher_comment || "").slice(0, 24), { x: cols[4], y, size: 9, font });
-    y -= 12;
-    if (y < 60) { y = 800; pdf.addPage([595.28, 841.89]); }
-  }
-  y -= 6;
-  page.drawText("Competency Evidence", { x: 50, y, size: 12, font: bold, color: primary }); y -= 14;
-  for (const e of evidence) {
-    page.drawText(`- ${String(e.description || e.outcome_id || "").slice(0, 60)} — ${e.rating || "—"} (${e.evidence_type})`, { x: 50, y, size: 9, font });
-    y -= 12;
-    if (y < 60) { y = 800; pdf.addPage([595.28, 841.89]); }
-  }
-  if (evidence.length === 0) { page.drawText("None recorded.", { x: 50, y, size: 9, font }); y -= 12; }
-  const lastPage = pdf.getPages()[pdf.getPageCount() - 1];
-  lastPage.drawText("Generated by BIG SCHOOLS — The Complete School Operating System", { x: 50, y: 30, size: 8, font, color: rgb(0.6,0.6,0.6) });
-
-  const bytes = await pdf.save();
-  return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="report-card-${id}.pdf"` } });
 });
 
 // ---------- Class/subject performance analytics ----------
@@ -525,11 +510,13 @@ app.post("/results/:id/correct", async (c) => {
     if (!Number.isFinite(m) || m < 0 || m > maxMarks) return c.json({ error: "invalid mark" }, 400);
   }
   const pct = newMark === null || newMark === undefined ? null : (Number(newMark) / maxMarks) * 100;
+  // An empty grade is a decision too: an old grade beside a new mark would mislead.
+  const grade = body.grade === undefined ? existing.grade : body.grade || null;
   const user = c.get("user")!;
   await run(c.env.DB, "INSERT INTO result_revisions (id, tenant_id, result_id, original_raw_mark, original_percentage, original_grade, original_comment, corrected_raw_mark, corrected_percentage, corrected_grade, corrected_comment, reason, corrected_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    [newId("rev"), t.tenantId, existing.id, existing.raw_mark, existing.percentage, existing.grade, existing.teacher_comment, newMark ?? null, pct, body?.grade ?? existing.grade, body?.comment ?? existing.teacher_comment, body.reason, user.id]);
+    [newId("rev"), t.tenantId, existing.id, existing.raw_mark, existing.percentage, existing.grade, existing.teacher_comment, newMark ?? null, pct, grade, body?.comment ?? existing.teacher_comment, body.reason, user.id]);
   await run(c.env.DB, "UPDATE assessment_results SET raw_mark=?, percentage=?, grade=?, teacher_comment=?, status='corrected', recorded_by=?, recorded_at=? WHERE tenant_id=? AND id=?",
-    [newMark ?? null, pct, body?.grade ?? existing.grade, body?.comment ?? existing.teacher_comment, user.id, new Date().toISOString(), t.tenantId, existing.id]);
+    [newMark ?? null, pct, grade, body?.comment ?? existing.teacher_comment, user.id, new Date().toISOString(), t.tenantId, existing.id]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "result.corrected", targetType: "assessment_result", targetId: existing.id, metadata: { reason: body.reason } });
   return c.json({ ok: true });
 });

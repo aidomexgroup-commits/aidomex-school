@@ -24,7 +24,7 @@ describe("API access policy", () => {
 
   it("names only permissions that exist in the catalogue", () => {
     const sql = readdirSync("migrations").sort().map((f) => readFileSync(`migrations/${f}`, "utf8")).join("\n");
-    const facts = ["signed-in", "mailbox"];
+    const facts = ["signed-in", "mailbox", "member", "teaches"];
     const used = new Set([
       ...Object.values(POLICY).flatMap((r) => (r.kind === "permission" ? r.anyOf : [])),
       ...MENU.flatMap((m) => m.anyOf).filter((p) => !facts.includes(p)),

@@ -1,4 +1,4 @@
-import { can, type Access } from "./access";
+import { can, classScope, type Access } from "./access";
 
 /** Icon names must exist in client/src/components/home/Icon.tsx. */
 export type MenuItem = {
@@ -6,14 +6,28 @@ export type MenuItem = {
   label: string;
   icon: string;
   section: string;
-  /** Any one of these is enough. "signed-in" and "mailbox" are facts, not stored permissions. */
+  /** Any one of these is enough. "signed-in", "member", "teaches" and "mailbox" are facts, not stored permissions. */
   anyOf: string[];
 };
 
 /** The one menu list. The browser receives only the entries this person may use. */
 export const MENU: MenuItem[] = [
   { to: "/dashboard", label: "Overview", icon: "dashboard", section: "Workspace", anyOf: ["students.read", "fees.read", "staff.read"] },
-  { to: "/parent", label: "Parent Portal", icon: "portal", section: "Workspace", anyOf: ["portal.parent"] },
+  { to: "/parent", label: "Overview", icon: "dashboard", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/children", label: "My Children", icon: "users", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/attendance", label: "Attendance", icon: "calendarCheck", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/reports", label: "Report Cards", icon: "assessment", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/homework", label: "Homework", icon: "bookOpen", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/timetable", label: "Timetable", icon: "academics", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/fees", label: "Fees", icon: "wallet", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/parent/receipts", label: "Receipts", icon: "file", section: "My family", anyOf: ["portal.parent"] },
+  { to: "/teacher", label: "Overview", icon: "dashboard", section: "Teaching", anyOf: ["teaches"] },
+  { to: "/teacher/classes", label: "My Classes", icon: "academics", section: "Teaching", anyOf: ["teaches"] },
+  { to: "/teacher/students", label: "My Students", icon: "users", section: "Teaching", anyOf: ["teaches"] },
+  { to: "/teacher/attendance", label: "Attendance", icon: "calendarCheck", section: "Teaching", anyOf: ["teaches"] },
+  { to: "/teacher/assessments", label: "Assessments", icon: "assessment", section: "Teaching", anyOf: ["teaches"] },
+  { to: "/teacher/assignments", label: "Assignments", icon: "bookOpen", section: "Teaching", anyOf: ["teaches"] },
+  { to: "/teacher/timetable", label: "Timetable", icon: "portal", section: "Teaching", anyOf: ["teaches"] },
   { to: "/student", label: "Student Portal", icon: "file", section: "Workspace", anyOf: ["portal.student"] },
   { to: "/students", label: "Students", icon: "users", section: "Workspace", anyOf: ["students.read"] },
   { to: "/academics", label: "Academics", icon: "bookOpen", section: "Workspace", anyOf: ["academics.read"] },
@@ -27,9 +41,11 @@ export const MENU: MenuItem[] = [
   { to: "/analytics", label: "Analytics", icon: "chart", section: "Engagement", anyOf: ["analytics.read"] },
   { to: "/lms", label: "Learning", icon: "bookOpen", section: "Engagement", anyOf: ["lms.read", "portal.student"] },
   { to: "/grading", label: "Grading", icon: "assessment", section: "Engagement", anyOf: ["grading.read"] },
+  { to: "/announcements", label: "Announcements", icon: "bell", section: "Engagement", anyOf: ["member"] },
   { to: "/communications", label: "Communications", icon: "messageSquare", section: "Engagement", anyOf: ["admissions.read", "mailbox"] },
   { to: "/settings", label: "Settings", icon: "settings", section: "System", anyOf: ["tenant.write"] },
-  { to: "/mfa", label: "MFA", icon: "lock", section: "System", anyOf: ["signed-in"] },
+  { to: "/profile", label: "My Profile", icon: "userPlus", section: "System", anyOf: ["member"] },
+  { to: "/mfa", label: "Two-step Sign-in", icon: "lock", section: "System", anyOf: ["signed-in"] },
   { to: "/support", label: "Help & Support", icon: "help", section: "System", anyOf: ["signed-in"] },
   { to: "/org", label: "Org & Setup", icon: "shield", section: "System", anyOf: ["org.write", "staff.write"] },
   { to: "/institution-setup", label: "Institution Profile", icon: "shield", section: "System", anyOf: ["tenant.write"] },
@@ -38,9 +54,12 @@ export const MENU: MenuItem[] = [
 
 export function menuFor(access: Access | null, facts: { mailbox: boolean }) {
   return MENU.filter((item) => item.anyOf.some((p) =>
-    p === "signed-in" ? true : p === "mailbox" ? facts.mailbox : can(access, p),
+    p === "signed-in" ? true : p === "mailbox" ? facts.mailbox : p === "member" ? !!access : p === "teaches" ? access?.membershipRole === "teacher" : can(access, p),
   )).map(({ to, label, icon, section }) => ({ to, label, icon, section }));
 }
+
+/** School-wide pages that have a teaching page for assigned classes, and the permission each needs. */
+const TEACHING_PAGE: Record<string, string> = { "/dashboard": "students.read", "/students": "students.read", "/attendance": "attendance.mark", "/grading": "grading.read" };
 
 export type View = { role: string; home: string; menu: ReturnType<typeof menuFor> };
 
@@ -53,9 +72,12 @@ export function viewsFor(access: Access | null, facts: { mailbox: boolean }): Vi
   const menu = menuFor(access, facts);
   const make = (role: string, items: typeof menu): View => ({ role, menu: items, home: items[0]?.to || "/mfa" });
   if (!access) return [];
-  if (access.membershipRole === "parent" || !can(access, "portal.parent")) return [make(access.membershipRole, menu)];
-  return [
-    make(access.membershipRole, menu.filter((i) => i.to !== "/parent")),
-    make("parent", menu.filter((i) => ["/parent", "/mfa", "/support"].includes(i.to))),
-  ];
+  const family = (i: { to: string }) => /^\/parent(\/|$)/.test(i.to);
+  // A teacher works in the teaching pages. The school-wide page stays in the
+  // menu only when another role of theirs reaches the whole school.
+  const work = menu.filter((i) => !family(i) && !(access.membershipRole === "teacher" && TEACHING_PAGE[i.to] && classScope(access, TEACHING_PAGE[i.to]) !== "all"));
+  const start = access.membershipRole === "teacher" ? [...work].sort((a, b) => Number(b.section === "Teaching") - Number(a.section === "Teaching")) : work;
+  if (access.membershipRole === "parent") return [make("parent", menu)];
+  if (!can(access, "portal.parent")) return [make(access.membershipRole, start)];
+  return [make(access.membershipRole, start), make("parent", menu.filter((i) => family(i) || ["/announcements", "/profile", "/mfa", "/support"].includes(i.to)))];
 }

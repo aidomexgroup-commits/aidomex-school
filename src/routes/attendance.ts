@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
-import { all, first, run, newId } from "../lib/db";
+import { all, newId } from "../lib/db";
+import { audit } from "../lib/audit";
+import { isDay } from "../lib/teaching";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 import { classScope, studentScopeSql } from "../lib/access";
@@ -23,61 +25,51 @@ app.get("/", async (c) => {
   if (classId) { sql += " AND a.class_id=?"; params.push(classId); }
   const limit = studentScopeSql(classScope(c.get("access"), "attendance.read"), t.tenantId, "a.student_id");
   sql += limit.sql; params.push(...limit.params);
-  sql += " ORDER BY a.date DESC LIMIT 500";
+  // One day of a whole school is complete; without a day it is a recent extract.
+  sql += ` ORDER BY a.date DESC LIMIT ${date ? 10000 : 500}`;
   const rows = await all(c.env.DB, sql, params);
   return c.json({ attendance: rows });
 });
 
-const markSchema = z.object({
-  studentId: z.string(),
+const STATUS = z.enum(["present","absent","late","excused"]);
+/** A register can be taken for today or an earlier day. One day ahead allows for the reader's clock. */
+const day = z.string().refine((d) => isDay(d) && Date.parse(d) <= Date.now() + 86_400_000, "choose today or an earlier day");
+const markSchema = z.object({ studentId: z.string(), classId: z.string().optional(), date: day, status: STATUS });
+const bulkSchema = z.object({
   classId: z.string().optional(),
-  date: z.string(),
-  status: z.enum(["present","absent","late","excused"]),
+  date: day,
+  records: z.array(z.object({ studentId: z.string(), status: STATUS })).min(1).max(500),
 });
 
-app.post("/", async (c) => {
+/** The central check has confirmed class and learners belong to the caller. */
+async function save(c: any, classId: string | undefined, date: string, records: { studentId: string; status: string }[]) {
   const t = c.get("tenant")!;
-  const r = requireRole("owner","admin","teacher")(c); if (r) return r;
-  const body = await c.req.json().catch(() => null);
-  const parsed = markSchema.safeParse(body);
-  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
-  const d = parsed.data;
   const user = c.get("user")!;
-  // upsert
-  const existing = await first(c.env.DB, "SELECT id FROM attendance WHERE tenant_id=? AND student_id=? AND date=?", [t.tenantId, d.studentId, d.date]);
-  if (existing) {
-    await run(c.env.DB, "UPDATE attendance SET status=?, class_id=?, recorded_by=? WHERE tenant_id=? AND id=?", [d.status, d.classId || null, user.id, t.tenantId, existing.id]);
-  } else {
-    await run(c.env.DB, "INSERT INTO attendance (id, tenant_id, student_id, class_id, date, status, recorded_by) VALUES (?,?,?,?,?,?,?)",
-      [newId("att"), t.tenantId, d.studentId, d.classId || null, d.date, d.status, user.id]);
-  }
+  const at = new Date().toISOString();
+  await c.env.DB.batch(records.map((r) => c.env.DB.prepare(
+    `INSERT INTO attendance (id, tenant_id, student_id, class_id, date, status, recorded_by, updated_at)
+     SELECT ?, s.tenant_id, s.id, COALESCE(?, s.class_id), ?, ?, ?, ? FROM students s WHERE s.tenant_id=? AND s.id=?
+     ON CONFLICT(tenant_id, student_id, date) DO UPDATE SET status=excluded.status, class_id=excluded.class_id, recorded_by=excluded.recorded_by, updated_at=excluded.updated_at, version=attendance.version+1
+     WHERE attendance.status<>excluded.status OR attendance.class_id IS NOT excluded.class_id`,
+  ).bind(newId("att"), classId || null, date, r.status, user.id, at, t.tenantId, r.studentId)));
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "attendance.marked", targetType: classId ? "class" : "attendance", targetId: classId, metadata: { date, count: records.length } });
+}
+
+app.post("/", async (c) => {
+  const r = requireRole("owner","admin","teacher")(c); if (r) return r;
+  const parsed = markSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || "invalid input" }, 400);
+  const d = parsed.data;
+  await save(c, d.classId, d.date, [d]);
   return c.json({ ok: true });
 });
 
-// bulk mark
-const bulkSchema = z.object({
-  classId: z.string().optional(),
-  date: z.string(),
-  records: z.array(z.object({ studentId: z.string(), status: z.enum(["present","absent","late","excused"]) })),
-});
-
 app.post("/bulk", async (c) => {
-  const t = c.get("tenant")!;
   const r = requireRole("owner","admin","teacher")(c); if (r) return r;
-  const body = await c.req.json().catch(() => null);
-  const parsed = bulkSchema.safeParse(body);
-  if (!parsed.success) return c.json({ error: "invalid input" }, 400);
+  const parsed = bulkSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || "invalid input" }, 400);
   const d = parsed.data;
-  const user = c.get("user")!;
-  for (const rec of d.records) {
-    const existing = await first(c.env.DB, "SELECT id FROM attendance WHERE tenant_id=? AND student_id=? AND date=?", [t.tenantId, rec.studentId, d.date]);
-    if (existing) {
-      await run(c.env.DB, "UPDATE attendance SET status=?, class_id=?, recorded_by=? WHERE tenant_id=? AND id=?", [rec.status, d.classId || null, user.id, t.tenantId, existing.id]);
-    } else {
-      await run(c.env.DB, "INSERT INTO attendance (id, tenant_id, student_id, class_id, date, status, recorded_by) VALUES (?,?,?,?,?,?,?)",
-        [newId("att"), t.tenantId, rec.studentId, d.classId || null, d.date, rec.status, user.id]);
-    }
-  }
+  await save(c, d.classId, d.date, d.records);
   return c.json({ ok: true, count: d.records.length });
 });
 

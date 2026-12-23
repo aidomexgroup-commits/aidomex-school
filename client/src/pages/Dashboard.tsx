@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../lib/api";
+import { today } from "../lib/load";
 import Icon from "../components/home/Icon";
 import StatCard from "../components/ui/StatCard";
 import Card from "../components/ui/Card";
@@ -9,13 +10,15 @@ import Button from "../components/ui/Button";
 
 export default function Dashboard() {
   const { user, tenantSlug } = useAuth();
-  const [students, setStudents] = useState<any[]>([]);
+  const [students, setStudents] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(0);
-  const [invoiceCount, setInvoiceCount] = useState<number>(0);
+  const [invoiceCount, setInvoiceCount] = useState<number | null>(null);
+  const [marked, setMarked] = useState<number | null>(null);
 
   useEffect(() => {
-    api("/students").then(d => setStudents(d.students || [])).catch(()=>{});
+    api("/students").then(d => setStudents(d.total)).catch(()=>{});
     api("/people/summary").then(d => setWaiting(d.waiting || 0)).catch(()=>{ /* not for this role */ });
+    api(`/attendance?date=${today()}`).then(d => setMarked((d.attendance || []).length)).catch(()=>{ /* not for this role */ });
     api("/fees/invoices").then(d => setInvoiceCount(d.invoices?.length || 0)).catch(()=>{});
   }, []);
 
@@ -28,11 +31,10 @@ export default function Dashboard() {
 
       {waiting > 0 && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{waiting === 1 ? "1 parent is" : `${waiting} parents are`} waiting for access to a child. <Link to="/people" className="font-semibold underline">Check now</Link></p>}
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Students" value={students.length} hint="Enrolled learners" icon={<Icon name="graduationCap" className="h-5 w-5" />} />
-        <StatCard label="Invoices" value={invoiceCount} hint="Issued invoices" icon={<Icon name="wallet" className="h-5 w-5" />} />
-        <StatCard label="Attendance" value="—" hint="Today's register" icon={<Icon name="calendarCheck" className="h-5 w-5" />} />
-        <StatCard label="Status" value="Active" hint="Subscription state" icon={<Icon name="check" className="h-5 w-5" />} />
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {students !== null && <StatCard label="Students" value={students} hint="Learners on record" icon={<Icon name="graduationCap" className="h-5 w-5" />} />}
+        {invoiceCount !== null && <StatCard label="Invoices" value={invoiceCount} hint="Issued invoices" icon={<Icon name="wallet" className="h-5 w-5" />} />}
+        {marked !== null && <StatCard label="Attendance" value={marked} hint="Learners marked today" icon={<Icon name="calendarCheck" className="h-5 w-5" />} />}
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">

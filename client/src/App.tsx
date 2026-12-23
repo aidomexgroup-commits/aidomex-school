@@ -28,7 +28,10 @@ import Org from "./pages/Org";
 import Academics from "./pages/Academics";
 import Operations from "./pages/Operations";
 import Finance from "./pages/Finance";
-import ParentPortal from "./pages/ParentPortal";
+import { ParentOverview, ParentChildren, ParentAttendance, ParentReports, ParentHomework, ParentTimetable, ParentFees, ParentReceipts } from "./pages/Parent";
+import { TeacherOverview, TeacherClasses, TeacherStudents, TeacherRegister, TeacherAssignments, TeacherTimetable } from "./pages/Teacher";
+import Announcements from "./pages/Announcements";
+import Profile from "./pages/Profile";
 import StudentPortal from "./pages/StudentPortal";
 import Analytics from "./pages/Analytics";
 import LMS from "./pages/LMS";
@@ -92,7 +95,24 @@ export default function App() {
         <Route path="/academics" element={<Academics />} />
         <Route path="/operations" element={<Operations />} />
         <Route path="/finance" element={<Finance />} />
-        <Route path="/parent" element={<ParentPortal />} />
+        <Route path="/parent" element={<ParentOverview />} />
+        <Route path="/parent/children" element={<ParentChildren />} />
+        <Route path="/parent/attendance" element={<ParentAttendance />} />
+        <Route path="/parent/reports" element={<ParentReports />} />
+        <Route path="/parent/homework" element={<ParentHomework />} />
+        <Route path="/parent/timetable" element={<ParentTimetable />} />
+        <Route path="/parent/fees" element={<ParentFees />} />
+        <Route path="/parent/receipts" element={<ParentReceipts />} />
+        <Route path="/parent/reports/:id" element={<ReportCard family />} />
+        <Route path="/teacher" element={<TeacherOverview />} />
+        <Route path="/teacher/classes" element={<TeacherClasses />} />
+        <Route path="/teacher/students" element={<TeacherStudents />} />
+        <Route path="/teacher/attendance" element={<TeacherRegister />} />
+        <Route path="/teacher/assignments" element={<TeacherAssignments />} />
+        <Route path="/teacher/timetable" element={<TeacherTimetable />} />
+        <Route path="/teacher/assessments" element={<Grading teacher />} />
+        <Route path="/announcements" element={<Announcements />} />
+        <Route path="/profile" element={<Profile />} />
         <Route path="/student" element={<StudentPortal />} />
         <Route path="/analytics" element={<Analytics />} />
         <Route path="/lms" element={<LMS />} />

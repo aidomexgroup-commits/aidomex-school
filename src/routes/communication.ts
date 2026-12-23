@@ -19,19 +19,28 @@ app.get("/announcements", async (c) => {
   const everything = can(access, "announcements.manage");
   const rows = await all(
     c.env.DB,
-    `SELECT * FROM announcements WHERE tenant_id=?${everything ? "" : " AND lower(COALESCE(audience,'all')) IN (SELECT value FROM json_each(?))"} ORDER BY published_at DESC`,
+    `SELECT an.*, u.full_name AS author FROM announcements an LEFT JOIN platform_users u ON u.id=an.published_by WHERE an.tenant_id=?${everything ? "" : " AND lower(COALESCE(an.audience,'all')) IN (SELECT value FROM json_each(?))"} ORDER BY an.published_at DESC LIMIT 200`,
     everything ? [t.tenantId] : [t.tenantId, JSON.stringify(audiences)],
   );
-  return c.json({ announcements: rows });
+  return c.json({
+    announcements: rows,
+    canPost: ["owner", "admin", "teacher"].includes(access.membershipRole) && can(access, "announcements.write"),
+    canRemove: ["owner", "admin"].includes(access.membershipRole) && everything,
+  });
 });
 app.post("/announcements", async (c) => {
   const t = c.get("tenant")!;
   const r = requireRole("owner","admin","teacher")(c); if (r) return r;
   const body = await c.req.json().catch(() => null);
+  const title = typeof body?.title === "string" ? body.title.trim() : "";
+  const text = typeof body?.body === "string" ? body.body.trim() : "";
+  const audience = body?.audience || "all";
+  if (!title || title.length > 200 || !text || text.length > 5000) return c.json({ error: "Write a title and a message (5000 letters at most)." }, 400);
+  if (!["all", "parents", "students", "staff"].includes(audience)) return c.json({ error: "Choose who may read it." }, 400);
   const id = newId("ann");
   const user = c.get("user")!;
   await run(c.env.DB, "INSERT INTO announcements (id, tenant_id, title, body, audience, published_by) VALUES (?,?,?,?,?,?)",
-    [id, t.tenantId, body?.title || "Announcement", body?.body || "", body?.audience || "all", user.id]);
+    [id, t.tenantId, title, text, audience, user.id]);
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "announcement.published", targetType: "announcement", targetId: id });
   return c.json({ id }, 201);
 });

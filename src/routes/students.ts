@@ -26,9 +26,10 @@ app.get("/", async (c) => {
   sql += limit.sql; params.push(...limit.params);
   if (classId) { sql += " AND s.class_id = ?"; params.push(classId); }
   if (q) { sql += " AND (s.first_name LIKE ? OR s.last_name LIKE ? OR s.admission_no LIKE ?)"; const like = `%${q}%`; params.push(like, like, like); }
+  const total = await first<any>(c.env.DB, sql.replace("s.*, c.name AS class_name", "COUNT(*) AS n"), params);
   sql += " ORDER BY s.last_name, s.first_name LIMIT 200";
   const rows = await all(c.env.DB, sql, params);
-  return c.json({ students: rows });
+  return c.json({ students: rows, total: total?.n || 0 });
 });
 
 app.get("/:id", async (c) => {

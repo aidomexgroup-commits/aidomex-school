@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppVariables } from "../types";
 import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
+import { isDay } from "../lib/teaching";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 import { audit } from "../lib/audit";
 import { requestListing, withdrawListing } from "../lib/registration";
@@ -120,6 +121,31 @@ app.post("/academic-years", async (c) => {
     [id, t.tenantId, body?.name || "2026", body?.startDate || "2026-01-01", body?.endDate || "2026-12-31", body?.isCurrent ? 1 : 0]);
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "academic_year.created", targetType: "academic_year", targetId: id });
+  return c.json({ id }, 201);
+});
+
+// Terms, for assessments and report cards
+app.get("/terms", async (c) => {
+  const rows = await all(c.env.DB, `SELECT te.id, te.name, te.start_date, te.end_date, te.academic_year_id, ay.name AS year_name FROM terms te
+     JOIN academic_years ay ON ay.id = te.academic_year_id WHERE te.tenant_id=? ORDER BY te.start_date DESC`, [c.get("tenant")!.tenantId]);
+  return c.json({ terms: rows });
+});
+app.post("/terms", async (c) => {
+  const t = c.get("tenant")!;
+  const r = requireRole("owner","admin")(c); if (r) return r;
+  const body = await c.req.json().catch(() => null);
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
+  if (!name || !isDay(body?.startDate) || !isDay(body?.endDate) || body.endDate <= body.startDate) return c.json({ error: "Give the term a name, a first day and a later last day." }, 400);
+  // The academic year is the one that contains the first day, and is made when it is missing.
+  let year = await first<any>(c.env.DB, "SELECT id FROM academic_years WHERE tenant_id=? AND ? BETWEEN start_date AND end_date ORDER BY is_current DESC LIMIT 1", [t.tenantId, body.startDate]);
+  if (!year) {
+    const y = body.startDate.slice(0, 4);
+    year = { id: newId("ay") };
+    await run(c.env.DB, "INSERT INTO academic_years (id, tenant_id, name, start_date, end_date) VALUES (?,?,?,?,?)", [year.id, t.tenantId, y, `${y}-01-01`, `${y}-12-31`]);
+  }
+  const id = newId("term");
+  await run(c.env.DB, "INSERT INTO terms (id, tenant_id, academic_year_id, name, start_date, end_date) VALUES (?,?,?,?,?,?)", [id, t.tenantId, year.id, name, body.startDate, body.endDate]);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "term.created", targetType: "term", targetId: id });
   return c.json({ id }, 201);
 });
 
