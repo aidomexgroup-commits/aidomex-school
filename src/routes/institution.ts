@@ -550,7 +550,7 @@ app.post("/unpublish", async (c) => {
 // ---------------------------------------------------------------------------
 // Secure public media management (tenant scoped, stored in R2)
 // ---------------------------------------------------------------------------
-function magicMatches(mime: string, bytes: Uint8Array): boolean {
+export function magicMatches(mime: string, bytes: Uint8Array): boolean {
   if (mime === "image/jpeg") return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   if (mime === "image/png") return bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
   if (mime === "image/webp") {

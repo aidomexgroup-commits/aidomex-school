@@ -169,6 +169,8 @@ export default function AppShell() {
         </div>
       );
     }
+    // Help stays open to people who have not accepted new documents yet.
+    if (path === "/support") return <Outlet key={`${tenantSlug}|${view?.role}`} />;
     // The key gives every school and role a fresh page, so nothing carries over.
     return <LegalAcceptanceGate key={`${tenantSlug}|${view?.role}`}><Outlet /></LegalAcceptanceGate>;
   };
@@ -240,9 +242,9 @@ export default function AppShell() {
             <button aria-label="Notifications" className="rounded-lg p-2 text-text-muted hover:bg-brand-soft" title="Notifications">
               <Icon name="bell" className="h-5 w-5" />
             </button>
-            <button aria-label="Help" className="rounded-lg p-2 text-text-muted hover:bg-brand-soft" title="Help">
+            <Link to={path === "/support" ? "/support" : `/support?from=${encodeURIComponent(path)}`} aria-label="Help and support" className="rounded-lg p-2 text-text-muted hover:bg-brand-soft" title="Help and support">
               <Icon name="help" className="h-5 w-5" />
-            </button>
+            </Link>
             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white">
               {(user?.name || "U").charAt(0).toUpperCase()}
             </div>

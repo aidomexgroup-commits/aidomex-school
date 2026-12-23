@@ -3,7 +3,7 @@ import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
 import { accessControl } from "./middleware/access-control";
-import { sendDepartmentEmail, sendInvitationEmail, sendWelcomeEmail } from "./lib/email";
+import { sendDepartmentEmail, sendInvitationEmail, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
 import { all, first } from "./lib/db";
 import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
@@ -16,6 +16,8 @@ import attendanceRoutes from "./routes/attendance";
 import feeRoutes from "./routes/fees";
 import paymentRoutes from "./routes/payments";
 import commandRoutes from "./routes/command";
+import commandTicketRoutes from "./routes/command_tickets";
+import supportRoutes, { visitorSupport } from "./routes/support";
 import { loadPlatform } from "./lib/platform";
 import platformRoutes from "./routes/platform";
 import admissionRoutes from "./routes/admissions";
@@ -72,6 +74,9 @@ app.route("/api/fees", feeRoutes);
 app.route("/api/payments", paymentRoutes);
 app.route("/api/platform", platformRoutes);
 app.route("/api/command", commandRoutes);
+app.route("/api/command", commandTicketRoutes);
+app.route("/api/support", supportRoutes);
+app.route("/api/public/support", visitorSupport);
 app.route("/api/admissions", admissionRoutes);
 app.route("/api/curriculum", curriculumRoutes);
 app.route("/api/portal", portalRoutes);
@@ -245,6 +250,9 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
         acceptUrl: `${appUrl(env)}/accept-invitation?token=${encodeURIComponent(body.token || "")}`,
         expiresAt: body.expiresAt,
       });
+      return;
+    case "support_update":
+      await sendSupportEmail(env, { to: body.to, kind: body.kind, number: body.number, url: `${appUrl(env)}${body.path}` });
       return;
     case "welcome":
       await sendWelcomeEmail(env, body.email, body.name);

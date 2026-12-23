@@ -34,6 +34,8 @@ import LMS from "./pages/LMS";
 import Grading from "./pages/Grading";
 import ReportCard from "./pages/ReportCard";
 import MFA from "./pages/MFA";
+import Support from "./pages/Support";
+import Contact, { VisitorTicket } from "./pages/Contact";
 import Communications from "./pages/Communications";
 import RequestParentAccess from "./pages/RequestParentAccess";
 import { getTenantSlug } from "./lib/api";
@@ -65,6 +67,8 @@ export default function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/contact" element={<Contact />} />
+      <Route path="/contact/ticket" element={<VisitorTicket />} />
       <Route path="/register" element={<RegisterSchool />} />
       <Route path="/register/parent" element={<RegisterParent />} />
       <Route path="/accept-invitation" element={<AcceptInvitation />} />
@@ -91,6 +95,7 @@ export default function App() {
         <Route path="/grading" element={<Grading />} />
         <Route path="/report-card/:id" element={<ReportCard />} />
         <Route path="/mfa" element={<MFA />} />
+        <Route path="/support" element={<Support />} />
         <Route path="/communications" element={<Communications />} />
       </Route>
       {/* Loaded only when opened. The server checks the page and every request behind it. */}

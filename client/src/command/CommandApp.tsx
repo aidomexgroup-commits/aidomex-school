@@ -6,6 +6,7 @@ import CommandSignIn from "./CommandSignIn";
 import { Activity, Schools, Start } from "./pages";
 import Staff from "./Staff";
 import { Listings, Signups } from "./Registrations";
+import { SupportSettings, Tickets } from "./Tickets";
 import { PLATFORM_ROLE_NAMES, type Me } from "./shared";
 
 
@@ -83,6 +84,8 @@ function Shell() {
           <Routes>
             <Route index element={<Start me={me} />} />
             <Route path="schools" element={<Schools />} />
+            <Route path="tickets" element={<Tickets me={me} />} />
+            <Route path="support-settings" element={<SupportSettings />} />
             <Route path="listings" element={<Listings />} />
             <Route path="signups" element={<Signups />} />
             <Route path="staff" element={<Staff me={me} />} />

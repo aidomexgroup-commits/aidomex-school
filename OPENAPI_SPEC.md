@@ -87,6 +87,8 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 ## Platform (admin only)
 - GET /platform/tenants, /platform/plans, /platform/stats, POST /platform/tenants/:id/status (reason required)
 - GET, POST, DELETE /command/session; GET /command/me, /command/staff, /command/activity; POST /command/staff; PUT /command/staff/:userId; POST /command/staff/:userId/reset-two-step
+- GET /command/tickets?view=open|mine|overdue|safety|done&q=&offset=, GET and PUT /command/tickets/:id, POST /command/tickets/:id/messages, /merge, /files; GET /command/tickets/:id/files/:fileId (owner, support)
+- GET /command/support-settings, PUT /command/support-settings/times, PUT /command/support-settings/readers/:userId (owner)
 - All of these need a platform role, two-step sign-in and an open command center session.
 
 ## Admissions
@@ -94,3 +96,9 @@ Base: `/api`. Auth: `Authorization: Bearer <jwt>`. Tenant: `X-Tenant-Slug` (dev)
 
 ## Curriculum
 - GET/POST /curriculum/* (jurisdictions, frameworks, levels, subjects, strands, outcomes, competencies, school-mappings, evidence)
+
+## Support tickets
+- GET, POST /support/tickets; GET, PUT /support/tickets/:id (`shared`, `close`); POST /support/tickets/:id/messages; POST /support/tickets/:id/files (multipart `messageId`, `file`: JPEG, PNG, WebP or PDF, 5 MB); GET /support/tickets/:id/files/:fileId. Only the author's own tickets.
+- GET /support/school, /support/school/:id, /support/school/:id/files/:fileId: tickets shared with the active school, read only (`tenant.write`).
+- POST /public/support (visitors, same reply for every address), POST /public/support/open and /public/support/reply (`key` from the emailed link).
+- `child_safety` tickets are visible only to their author and to staff named in the support settings.

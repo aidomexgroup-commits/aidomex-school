@@ -29,6 +29,7 @@ export const MENU: MenuItem[] = [
   { to: "/communications", label: "Communications", icon: "messageSquare", section: "Engagement", anyOf: ["admissions.read", "mailbox"] },
   { to: "/settings", label: "Settings", icon: "settings", section: "System", anyOf: ["tenant.write"] },
   { to: "/mfa", label: "MFA", icon: "lock", section: "System", anyOf: ["signed-in"] },
+  { to: "/support", label: "Help & Support", icon: "help", section: "System", anyOf: ["signed-in"] },
   { to: "/org", label: "Org & Setup", icon: "shield", section: "System", anyOf: ["org.write", "staff.write"] },
   { to: "/institution-setup", label: "Institution Profile", icon: "shield", section: "System", anyOf: ["tenant.write"] },
   { to: "/onboarding", label: "School Onboarding", icon: "graduationCap", section: "System", anyOf: ["onboarding.manage"] },
@@ -54,6 +55,6 @@ export function viewsFor(access: Access | null, facts: { mailbox: boolean }): Vi
   if (access.membershipRole === "parent" || !can(access, "portal.parent")) return [make(access.membershipRole, menu)];
   return [
     make(access.membershipRole, menu.filter((i) => i.to !== "/parent")),
-    make("parent", menu.filter((i) => ["/parent", "/mfa"].includes(i.to))),
+    make("parent", menu.filter((i) => ["/parent", "/mfa", "/support"].includes(i.to))),
   ];
 }

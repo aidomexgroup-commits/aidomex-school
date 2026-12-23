@@ -15,6 +15,7 @@ const productLinks: [string, string][] = [
   ["Pricing", "#pricing"],
   ["Find a School", "/schools"],
   ["Login", "/login"],
+  ["Contact support", "/contact"],
 ];
 
 export default function SiteFooter() {

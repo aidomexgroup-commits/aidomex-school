@@ -82,14 +82,19 @@ describe("who may enter", () => {
       may[role] = [];
       for (const r of platformRoutes.filter((x) => x.method === "GET")) if ((await call(p, "GET", r.path)).status === 200) may[role].push(r.key.replace("GET /api", ""));
       for (const r of platformRoutes.filter((x) => x.method !== "GET" && role !== "owner")) {
-        // Moderators decide about listings and sign-ups (400: the empty decision is refused). Nothing else.
-        const allowed = role === "moderator" && r.rule.permission === "registrations.moderate";
-        expect((await call(p, r.method, r.path, {})).status, `${role} ${r.key}`).toBe(allowed ? 400 : 403);
+        // Moderators decide about listings and sign-ups (400: the empty decision is refused),
+        // support agents work on tickets (404: this one does not exist). Nothing else.
+        const expected = role === "moderator" && r.rule.permission === "registrations.moderate" ? 400
+          : role === "support" && r.rule.permission === "tickets.manage" ? 404 : 403;
+        expect((await call(p, r.method, r.path, {})).status, `${role} ${r.key}`).toBe(expected);
       }
     }
     expect(may.monitoring).toEqual(["/command/me"]);
-    expect(may.moderator).toEqual(expect.arrayContaining([...may.support, "/command/listings", "/command/signups"]));
+    expect(may.moderator).toEqual(expect.arrayContaining(["/platform/tenants", "/command/listings", "/command/signups"]));
     expect(may.support).not.toContain("/command/listings");
+    expect(may.support).toContain("/command/tickets");
+    expect(may.support).not.toContain("/command/support-settings");
+    expect(may.moderator).not.toContain("/command/tickets");
     expect(may.moderator).not.toContain("/command/staff");
     expect(may.support).not.toContain("/command/staff");
     expect(may.support).not.toContain("/command/activity");
@@ -223,7 +228,7 @@ describe("staff control", () => {
     const owner = await staff("boss", "owner");
     await q("UPDATE command_sessions SET created_at=?", new Date(Date.now() - 11 * 60000).toISOString());
     expect((await call(owner, "GET", "/api/command/staff")).status).toBe(200);
-    const serious = platformRoutes.filter((r) => r.method !== "GET" && !/curriculum|listings|signups/.test(r.key));
+    const serious = platformRoutes.filter((r) => r.method !== "GET" && !/curriculum|listings|signups|\/tickets/.test(r.key));
     expect(serious.length).toBeGreaterThan(4);
     for (const r of serious) {
       expect(r.rule.fresh, r.key).toBe(true);

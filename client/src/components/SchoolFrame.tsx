@@ -37,6 +37,7 @@ export default function SchoolFrame({ slug, school, title, intro, children }: { 
           <Link to={slug && school ? `/schools/${slug}` : "/"} className="text-text-muted hover:underline">
             {slug && school ? `Back to ${school.name}` : "Back to BIG SCHOOLS"}
           </Link>
+          {title !== "Contact support" && <>{" · "}<Link to="/contact" className="text-text-muted hover:underline">Contact support</Link></>}
         </p>
       </div>
     </main>

@@ -179,6 +179,12 @@ app.put("/staff/:userId", async (c) => {
   );
   if (!changed) return c.json({ error: "the command center must keep at least one active owner", code: "last_owner" }, 409);
   await revokeCommandSessions(c.env.DB, userId);
+  // Their tickets go back to the queue, and coming back later does not restore
+  // the right to read child-safety reports.
+  if (status !== "active" || !["owner", "support"].includes(role)) {
+    await run(c.env.DB, "DELETE FROM child_safety_readers WHERE user_id = ?", [userId]);
+    await run(c.env.DB, "UPDATE support_tickets SET assignee_id = NULL WHERE assignee_id = ? AND status NOT IN ('resolved','closed')", [userId]);
+  }
   return c.json({ ok: true });
 });
 

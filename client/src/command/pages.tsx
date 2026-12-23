@@ -74,6 +74,14 @@ const ACTIONS: Record<string, string> = {
   "command.listing_approved": "approved the public page of",
   "command.listing_declined": "declined or hid the public page of",
   "command.signup_checked": "checked the sign-up of",
+  "command.ticket_answered": "answered ticket",
+  "command.ticket_note_added": "added a private note to ticket",
+  "command.ticket_changed": "changed ticket",
+  "command.ticket_merged": "merged ticket",
+  "command.safety_report_opened": "opened child-safety report",
+  "command.reply_times_changed": "changed the answer times",
+  "command.safety_reader_added": "allowed child-safety reports for",
+  "command.safety_reader_removed": "removed child-safety reports from",
   "platform.tenant_status_changed": "changed the status of",
   "platform.email_slug_assigned": "changed the email name of",
 };
@@ -108,7 +116,7 @@ export function Activity() {
           <ol>
             {rows.map((r) => (
               <li key={r.id} className="border-b border-border px-4 py-3 text-sm last:border-0">
-                <p><strong>{r.actorName}</strong> {ACTIONS[r.action] || r.action} {r.targetName !== r.actorName && (r.targetName || r.schoolName) ? <strong>{r.targetName || r.schoolName}</strong> : null}</p>
+                <p><strong>{r.actorName}</strong> {ACTIONS[r.action] || r.action} {r.details.number ? <strong>{r.details.number}</strong> : null} {r.targetName !== r.actorName && (r.targetName || r.schoolName) ? <strong>{r.targetName || r.schoolName}</strong> : null}</p>
                 <p className="text-text-muted">{when(r.createdAt)}{describe(r.details) ? `. ${describe(r.details)}` : ""}</p>
               </li>
             ))}

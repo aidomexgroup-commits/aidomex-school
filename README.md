@@ -24,6 +24,7 @@ cd client && npm run dev
 The old seeded administrator has no special access and its published password no longer works.
 
 ## Registration
+- `/support` holds the tickets of signed-in people, `/contact` is the form for visitors, and staff answer in `/command/tickets`. After deploying, name the people who may open child-safety reports in `/command/support-settings`; until then nobody can.
 - `/register` (school) and `/register/parent` confirm the email with a code and open at once. Staff join by invitation.
 - A school's public page stays hidden until a moderator approves it in `/command/listings`. Unusual sign-ups appear in `/command/signups`; they are never blocked automatically.
 - Bot check: set the variable `TURNSTILE_SITE_KEY` and the secret `TURNSTILE_SECRET` (Cloudflare Turnstile). Without both it is off and only rate limits apply.

@@ -77,6 +77,21 @@ export const POLICY: Record<string, Rule> = {
   "PUT /api/public/admissions/:id/accept-offer": open,
   "PUT /api/public/admissions/:id/decline-offer": open,
 
+  // Support. Visitors get a private link by email; the link's key is checked in the handler.
+  "POST /api/public/support": open,
+  "POST /api/public/support/open": open,
+  "POST /api/public/support/reply": open,
+  "GET /api/support/tickets": session,
+  "POST /api/support/tickets": session,
+  "GET /api/support/tickets/:id": session,
+  "PUT /api/support/tickets/:id": session,
+  "POST /api/support/tickets/:id/messages": session,
+  "POST /api/support/tickets/:id/files": session,
+  "GET /api/support/tickets/:id/files/:fileId": session,
+  "GET /api/support/school": may("tenant.write"),
+  "GET /api/support/school/:id": may("tenant.write"),
+  "GET /api/support/school/:id/files/:fileId": may("tenant.write"),
+
   // Legal documents and consent
   "GET /api/legal/documents": open,
   "GET /api/legal/status": session,
@@ -415,6 +430,16 @@ export const POLICY: Record<string, Rule> = {
   "GET /api/command/listings/:tenantId": platform("registrations.moderate"),
   "GET /api/command/listings/:tenantId/media/:mediaId": platform("registrations.moderate"),
   "POST /api/command/listings/:tenantId": platform("registrations.moderate"),
+  "GET /api/command/tickets": platform("tickets.manage"),
+  "GET /api/command/tickets/:id": platform("tickets.manage"),
+  "PUT /api/command/tickets/:id": platform("tickets.manage"),
+  "POST /api/command/tickets/:id/messages": platform("tickets.manage"),
+  "POST /api/command/tickets/:id/merge": platform("tickets.manage"),
+  "POST /api/command/tickets/:id/files": platform("tickets.manage"),
+  "GET /api/command/tickets/:id/files/:fileId": platform("tickets.manage"),
+  "GET /api/command/support-settings": platform("staff.manage"),
+  "PUT /api/command/support-settings/times": serious("staff.manage"),
+  "PUT /api/command/support-settings/readers/:userId": serious("staff.manage"),
   "GET /api/command/signups": platform("registrations.moderate"),
   "POST /api/command/signups/:id": platform("registrations.moderate"),
 };

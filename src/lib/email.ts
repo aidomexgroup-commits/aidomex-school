@@ -218,6 +218,28 @@ export async function sendPasswordResetEmail(env: Env, opts: {
   });
 }
 
+const SUPPORT_TEXT: Record<string, [heading: string, body: string]> = {
+  received: ["We received your message", "We will answer as soon as we can. Use this private link to read our answer or to add something. Do not share it."],
+  reply: ["You have an answer", "Our support team answered your request."],
+  resolved: ["Your request is resolved", "Our support team marked your request as resolved. If it is not, open it and write to us again."],
+  agent: ["A ticket has a new message", "A ticket assigned to you has a new message."],
+  child_safety: ["Urgent: a report needs you", "A report that only named staff can open needs your attention now."],
+};
+
+/** Support updates. They hold a ticket number and a link, and nothing about the problem. */
+export async function sendSupportEmail(env: Env, opts: { to: string; kind: string; number: number; url: string }): Promise<EmailResult> {
+  const [heading, body] = SUPPORT_TEXT[opts.kind] || SUPPORT_TEXT.reply;
+  const bodyHtml = `<p style="margin:0 0 12px 0">${escapeHtml(body)}</p>
+        <p style="margin:0 0 12px 0">Ticket number: <strong>${Number(opts.number)}</strong></p>
+        <p style="margin:0 0 20px 0">
+          <a href="${escapeHtml(opts.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">Open the ticket</a>
+        </p>`;
+  return deliver(env, {
+    to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: `${heading} (ticket ${Number(opts.number)})`,
+    html: buildLayout({ heading, bodyHtml, preheader: body }), text: `${heading}\n\n${body}\n\nTicket number: ${Number(opts.number)}\n${opts.url}`,
+  });
+}
+
 /** Strips header-breaking characters so user input can never inject headers. */
 export function sanitizeHeader(value: string, max = 300): string {
   return (value || "").replace(/[\r\n\t]+/g, " ").slice(0, max);
@@ -227,7 +249,7 @@ export function sanitizeHeader(value: string, max = 300): string {
 function codeBlock(code: string): string {
   return `<div style="margin:20px 0;padding:18px 20px;background:#f7f9f8;border:1px solid #dfe7e3;border-radius:10px;text-align:center">
   <div style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:${MUTED};margin-bottom:8px">Your sign-in code</div>
-  <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;letter-spacing:10px;font-weight:700;color:${BRAND}>${escapeHtml(code)}</div>
+  <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;letter-spacing:10px;font-weight:700;color:${BRAND}">${escapeHtml(code)}</div>
 </div>`;
 }
 
