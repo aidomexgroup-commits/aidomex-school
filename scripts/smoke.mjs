@@ -3,7 +3,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const BASE = process.argv[2] || "https://bigschools-production.aidomex.workers.dev";
+const BASE = process.argv[2] || "https://www.bigschools.space";
 const WEBHOOK_SECRET =
   process.env.PAYMENT_WEBHOOK_SECRET || (() => {
     try { return readFileSync(".secrets/payment-webhook.txt", "utf8").trim(); } catch { return ""; }

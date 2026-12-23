@@ -78,7 +78,7 @@ Device authentication uses `X-Device-Id` + `Authorization: Bearer <deviceToken>`
 
 - Tauri v2, capabilities limited to `core:default` (no filesystem, shell, HTTP or process plugins).
 - `src-tauri/src/main.rs` owns the SQLite connection (WAL, foreign keys, busy timeout), transactional `db_batch`, backups (restricted to the app backups folder), integrity checks, and secure storage (JSON file with `0600` permissions on Unix).
-- CSP allows only local assets, Tauri IPC and `https://bigschools.space`.
+- CSP allows only local assets, Tauri IPC and `https://www.bigschools.space`.
 - Desktop UI entry: `client/desktop.html` + `client/src/desktop/` (offline login/setup wizard, local students, attendance, marks, fees with provisional receipts, sync/conflict/backup dashboard, connectivity indicator). Built with `npm --prefix client run build:desktop` into `client/dist-desktop`.
 - Build requirements: Rust toolchain, Tauri v2 system dependencies (Linux: `webkit2gtk-4.1`, `libsoup-3.0`, `librsvg2-dev`, `patchelf`; Windows: WebView2 + MSVC build tools + NSIS/WiX for installers).
 

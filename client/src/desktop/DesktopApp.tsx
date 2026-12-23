@@ -7,7 +7,7 @@ import type { OfflineEntitlement, OfflineSession, SyncPhase, SyncStatus } from "
 
 type Tab = "overview" | "students" | "attendance" | "marks" | "fees" | "sync";
 
-const DEFAULT_SERVER = "https://bigschools.space";
+const DEFAULT_SERVER = "https://www.bigschools.space";
 const card = "rounded-2xl bg-surface border border-border p-4 shadow-sm";
 const input = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-gold";
 const btn = "rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50";

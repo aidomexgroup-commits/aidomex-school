@@ -4,7 +4,7 @@ import { first } from "../lib/db";
 
 export async function resolveTenant(c: Context<{ Bindings: Env; Variables: AppVariables }>): Promise<TenantContext | null> {
   const host = c.req.header("host") || "";
-  // subdomain extraction: schoolslug.aidomex.com or schoolslug.localhost
+  // subdomain extraction: schoolslug.bigschools.space or schoolslug.localhost; www is no school
   let slug: string | null = null;
   const parts = host.split(".");
   if (parts.length >= 3) {

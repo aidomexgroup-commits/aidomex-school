@@ -827,7 +827,7 @@ export default function InstitutionSetup() {
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="rounded-xl border border-border bg-white p-4">
                     <p className="text-sm font-semibold text-text">Public page address</p>
-                    <p className="mt-1 text-xs text-text-muted">bigschools.space/schools/{profile.slug}</p>
+                    <p className="mt-1 text-xs text-text-muted">www.bigschools.space/schools/{profile.slug}</p>
                     <div className="mt-3 flex gap-2"><Input value={slugInput} onChange={(e) => setSlugInput(e.target.value)} placeholder="institution-name" /><Button variant="secondary" disabled={busy || slugInput === profile.slug} onClick={saveSlug}>Update address</Button></div>
                     <p className="mt-2 text-xs text-text-muted">Changing the address changes the public URL. Share the new link after the change.</p>
                   </div>

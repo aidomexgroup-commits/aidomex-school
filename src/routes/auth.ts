@@ -54,7 +54,7 @@ const PASSWORD_RESET_REQUESTS_PER_HOUR = 5;
 const PASSWORD_RESET_IP_PER_HOUR = 20;
 
 function appUrl(env: Env): string {
-  return (env.APP_URL || "https://bigschools.space").replace(/\/$/, "");
+  return (env.APP_URL || "https://www.bigschools.space").replace(/\/$/, "");
 }
 
 function retryAfter(c: any, seconds: number, message: string) {
@@ -1106,7 +1106,7 @@ app.post("/school/register", async (c) => {
       },
       token: session.token,
       expiresAt: session.expiresAt,
-      url: `https://${slug}.aidomex.com`,
+      url: `${appUrl(c.env)}/schools/${slug}`,
     },
     201,
   );

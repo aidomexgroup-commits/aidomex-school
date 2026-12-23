@@ -43,6 +43,6 @@
     "ENVIRONMENT": "production",
     "JWT_ISSUER": "bigschools",
     // Base URL used in transactional email links (invitations).
-    "APP_URL": "https://bigschools.space"
+    "APP_URL": "https://www.bigschools.space"
   }
 }

@@ -225,7 +225,7 @@ app.get("*", async (c) => {
 });
 
 function appUrl(env: Env): string {
-  return (env.APP_URL || "https://bigschools.space").replace(/\/$/, "");
+  return (env.APP_URL || "https://www.bigschools.space").replace(/\/$/, "");
 }
 
 /**
