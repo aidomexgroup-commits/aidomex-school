@@ -34,7 +34,7 @@ describe("API access policy", () => {
 
   it("keeps the list of public routes short and deliberate", () => {
     const open = Object.entries(POLICY).filter(([, r]) => r.kind === "public").map(([k]) => k);
-    const expected = /^(GET \/api\/health|GET \/api\/legal\/documents|(GET|POST) \/api\/legal\/consents\/:token(\/respond)?|POST \/api\/auth\/(register-school|login|forgot-password|reset-password|otp\/request|otp\/verify|logout|accept-invitation)|(GET|POST|PUT) \/api\/public\/.+|POST \/api\/payments\/webhook\/:provider)$/;
+    const expected = /^(GET \/api\/health|GET \/api\/legal\/documents|(GET|POST) \/api\/legal\/consents\/:token(\/respond)?|POST \/api\/auth\/(register-school|login|forgot-password|reset-password|otp\/request|otp\/verify|mfa\/verify|logout|accept-invitation)|(GET|POST|PUT) \/api\/public\/.+|POST \/api\/payments\/webhook\/:provider)$/;
     expect(open.filter((k) => !expected.test(k))).toEqual([]);
   });
 

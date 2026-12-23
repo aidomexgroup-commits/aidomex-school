@@ -32,10 +32,11 @@ function makeStmt(db: any, sql: string, params: any[] = []) {
       if (!row) return null;
       return column ? (row as any)[column] : row;
     },
-    async run() {
+    runNow() {
       const res = db.prepare(sql).run(...params);
       return { success: true, results: [], meta: { changes: Number(res.changes), last_row_id: Number(res.lastInsertRowid) } };
     },
+    async run() { return this.runNow(); },
   };
 }
 
@@ -44,7 +45,12 @@ export function createD1Shim(file = ":memory:") {
   db.exec("PRAGMA foreign_keys = ON;");
   return {
     prepare(sql: string) { return makeStmt(db, sql); },
-    async batch(statements: Stmt[]) { const out = []; for (const s of statements) out.push(await s.run()); return out; },
+    // Like D1: all statements in one transaction, or none. Nothing is awaited in between.
+    async batch(statements: Stmt[]) {
+      db.exec("BEGIN");
+      try { const out = statements.map((s) => s.runNow()); db.exec("COMMIT"); return out; }
+      catch (error) { db.exec("ROLLBACK"); throw error; }
+    },
     async exec(sql: string) { db.exec(sql); return { count: 1, duration: 0 }; },
     _raw: db,
   };
@@ -142,6 +148,13 @@ export function offlineFetch(): (url: string, init?: any) => Promise<any> {
   return async () => { throw new TypeError("fetch failed: network is unreachable"); };
 }
 
+/** The authenticator key of every test person who has two-step sign-in. */
+export const TEST_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+/** Turns two-step on, as after a finished setup. Sessions need `mfa: "totp"` from then on. */
+export async function giveTwoStep(env: any, userId: string) {
+  await env.DB.prepare("UPDATE platform_users SET mfa_secret = ?, mfa_enabled = 1 WHERE id = ?").bind(TEST_SECRET, userId).run();
+}
+
 export async function provisionSchool(env: any, opts: { name: string; slug: string; email: string; password?: string }) {
   const password = opts.password || "Pass12345!";
   const tenantId = newId("ten");
@@ -154,7 +167,8 @@ export async function provisionSchool(env: any, opts: { name: string; slug: stri
     .bind(newId("mem"), tenantId, userId, "owner").run();
   await env.DB.prepare("INSERT INTO subscriptions (id, tenant_id, plan_id, status, started_at, expires_at, version, updated_at, billing) VALUES (?,?,?,?,?,?,1,?, 'termly')")
     .bind(newId("sub"), tenantId, "plan_basic", "active", ts, new Date(Date.now() + 120 * 86400000).toISOString(), ts).run();
-  const session = await createSession(env, { id: userId, email: opts.email.toLowerCase(), fullName: "Admin " + opts.name, isPlatformAdmin: false }, { tenantSlug: opts.slug });
+  await giveTwoStep(env, userId);
+  const session = await createSession(env, { id: userId, email: opts.email.toLowerCase(), fullName: "Admin " + opts.name, isPlatformAdmin: false }, { tenantSlug: opts.slug, mfa: "totp" });
   return { tenantId, userId, token: session.token, slug: opts.slug, email: opts.email.toLowerCase(), password };
 }
 
@@ -164,7 +178,9 @@ export async function addTeacher(env: any, school: { tenantId: string; slug: str
     .bind(userId, email.toLowerCase(), await testHash("Staff12345!"), "Staff Member").run();
   await env.DB.prepare("INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?,?,?,?, 'active')")
     .bind(newId("mem"), school.tenantId, userId, role).run();
-  const session = await createSession(env, { id: userId, email: email.toLowerCase(), fullName: "Staff Member", isPlatformAdmin: false }, { tenantSlug: school.slug });
+  const twoStep = role !== "parent" && role !== "student";
+  if (twoStep) await giveTwoStep(env, userId);
+  const session = await createSession(env, { id: userId, email: email.toLowerCase(), fullName: "Staff Member", isPlatformAdmin: false }, { tenantSlug: school.slug, mfa: twoStep ? "totp" : null });
   return { userId, token: session.token, email: email.toLowerCase() };
 }
 

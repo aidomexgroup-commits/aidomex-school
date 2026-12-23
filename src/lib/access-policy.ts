@@ -53,6 +53,7 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/auth/reset-password": open,
   "POST /api/auth/otp/request": open,
   "POST /api/auth/otp/verify": open,
+  "POST /api/auth/mfa/verify": open, // needs the challenge given after a right password or email code
   "POST /api/auth/logout": open,
   "POST /api/auth/accept-invitation": open,
   "POST /api/auth/invitation/accept": session,
@@ -62,6 +63,8 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/mfa/enroll": session,
   "POST /api/mfa/verify": session,
   "GET /api/mfa/status": session,
+  "POST /api/mfa/recovery-codes": session,
+  "POST /api/mfa/disable": session,
 
   // Public pages
   "GET /api/public/schools": open,
@@ -174,9 +177,12 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/people/requests/:id": may("guardians.write"),
   "GET /api/people/students": may("guardians.write"),
   "GET /api/people/links": may("guardians.write"),
+  "GET /api/people/links/:id/history": may("guardians.write"),
+  "POST /api/people/links/approve": may("guardians.write"),
   "POST /api/people/links/:id": may("guardians.write"),
   "GET /api/people/members": may("roles.manage"),
   "POST /api/people/members/:userId/status": may("roles.manage"),
+  "POST /api/people/members/:userId/reset-two-step": may("roles.manage"),
   "GET /api/people/members/:userId/classes": may("roles.manage"),
   "POST /api/people/members/:userId/classes": may("roles.manage"),
   "POST /api/people/members/:userId/classes/:id/remove": may("roles.manage"),
@@ -294,7 +300,10 @@ export const POLICY: Record<string, Rule> = {
   "POST /api/payments/webhook/:provider": open, // HMAC signature checked in the handler
   "POST /api/payments/intents": may("invoices.write", "portal.parent"),
   "GET /api/payments/intents/:id": may("fees.read", "portal.parent"),
+  "POST /api/payments/cash": may("payments.cash.write"),
+  "POST /api/payments/cash/:id/reverse": may("payments.cash.reverse"),
   "GET /api/payments/receipts": may("fees.read"),
+  "GET /api/payments/receipts/:id": may("fees.read", "portal.parent"),
   "GET /api/payments/config": may("payments.config"),
   "PUT /api/payments/config": may("payments.config"),
   "GET /api/finance/payment-plans": may("finance.read"),
@@ -485,6 +494,7 @@ export const POLICY: Record<string, Rule> = {
   "PUT /api/command/support-settings/readers/:userId": serious("staff.manage"),
   "GET /api/command/users": platform("accounts.read"),
   "GET /api/command/users/:id": platform("accounts.read"),
+  "POST /api/command/users/:id/reset-two-step": serious("accounts.moderate"),
   "POST /api/command/users/:id/actions": serious("accounts.moderate"),
   "GET /api/command/schools": platform("accounts.read"),
   "GET /api/command/schools/:id": platform("accounts.read"),

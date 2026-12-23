@@ -6,6 +6,7 @@ import { can, classScope, inClassScope } from "../lib/access";
 import { POLICY, type Rule } from "../lib/access-policy";
 import { schoolIsClosed } from "./auth";
 import { FRESH_MS, platformCan } from "../lib/platform";
+import { SETUP_REQUIRED, setupDeadline } from "../lib/mfa";
 
 type Ctx = Context<{ Bindings: Env; Variables: AppVariables }>;
 
@@ -130,6 +131,12 @@ function limitedRefusal(c: Ctx, key: string, inSchool: boolean): Response | null
   return inSchool && c.get("tenant")?.limited ? c.json(SCHOOL_LIMITED, 403) : null;
 }
 
+/** Owners, administrators and finance staff work only with two-step sign-in, after their time to set it up. */
+async function twoStepRefusal(c: Ctx): Promise<Response | null> {
+  const deadline = await setupDeadline(c.env.DB, c.get("user")!, c.get("access"));
+  return deadline && deadline <= new Date().toISOString() ? c.json(SETUP_REQUIRED, 403) : null;
+}
+
 /** The one permission check for the API. Anything not listed in POLICY is refused. */
 export async function accessControl(c: Ctx, next: any) {
   const found = findRule(c);
@@ -141,7 +148,9 @@ export async function accessControl(c: Ctx, next: any) {
     console.error("route without an access rule", { route: key });
     return c.json({ error: "forbidden" }, 403);
   }
-  if (rule.kind === "public" || rule.kind === "device") return next();
+  if (rule.kind === "public") return next();
+  // Device tokens are checked in routes/sync.ts. A browser session follows the same rule as everywhere.
+  if (rule.kind === "device") return (c.get("access") && (await twoStepRefusal(c))) || next();
 
   const user = c.get("user");
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -166,5 +175,5 @@ export async function accessControl(c: Ctx, next: any) {
       : c.json({ error: "forbidden: no active membership for this school", code: "no_active_membership" }, 403);
   }
   if (rule.kind === "permission" && !can(access, ...rule.anyOf)) return c.json({ error: "forbidden" }, 403);
-  return limitedRefusal(c, key, true) || (await checkReferences(c, key, rule)) || next();
+  return (await twoStepRefusal(c)) || limitedRefusal(c, key, true) || (await checkReferences(c, key, rule)) || next();
 }

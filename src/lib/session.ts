@@ -22,7 +22,7 @@ export type CreatedSession = { sid: string; token: string; expiresAt: string };
 export async function createSession(
   env: Env,
   user: SessionUser,
-  opts: { tenantSlug?: string | null; request?: Request } = {},
+  opts: { tenantSlug?: string | null; request?: Request; /** The second step given in this sign-in. */ mfa?: "totp" | "recovery" | null } = {},
 ): Promise<CreatedSession> {
   const sid = `sess_${crypto.randomUUID()}`;
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
@@ -39,9 +39,9 @@ export async function createSession(
 
   await run(
     env.DB,
-    `INSERT INTO auth_sessions (id, user_id, expires_at, user_agent_hash, ip_hash)
-     VALUES (?,?,?,?,?)`,
-    [sid, user.id, expiresAt, userAgentHash, ipHash],
+    `INSERT INTO auth_sessions (id, user_id, expires_at, user_agent_hash, ip_hash, mfa_method)
+     VALUES (?,?,?,?,?,?)`,
+    [sid, user.id, expiresAt, userAgentHash, ipHash, opts.mfa || null],
   );
 
   const token = await signToken(

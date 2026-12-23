@@ -8,6 +8,7 @@ import { loadPublicMedia, publicSchool } from "./public";
 import { streamAsset } from "./institution";
 import { hashToken } from "../lib/workforce";
 import { useTotp } from "../lib/totp";
+import { confirmAuthenticator, removeTwoStep } from "../lib/mfa";
 import { act } from "../lib/moderation";
 import {
   FIRST_STEP_MS, FRESH_MS, PLATFORM_ROLES, changeWithAudit, clearCommandCookie, commandMenu, openCommandSession, revokeCommandSessions,
@@ -54,14 +55,15 @@ app.post("/session", async (c) => {
     return c.json({ error: "too many attempts", retryAfter: limit.retryAfterSeconds }, 429);
   }
   const body = await c.req.json().catch(() => null);
-  if (!(await useTotp(c.env.DB, user.id, body?.code))) {
+  // Somebody setting up two-step confirms the new app here and gets recovery codes.
+  const recoveryCodes = user.twoStep ? null : await confirmAuthenticator(c.env, user.id, c.get("sessionId"), body?.code);
+  if (user.twoStep ? !(await useTotp(c.env.DB, user.id, body?.code)) : !recoveryCodes) {
     await refused("wrong_code");
     return c.json({ error: "That code is not valid. Wait for the next one and try again.", code: "wrong_code" }, 403);
   }
-  await run(c.env.DB, "UPDATE platform_users SET mfa_enabled = 1 WHERE id = ?", [user.id]);
   await openCommandSession(c, user.id, c.get("sessionId")!);
   await audit(c.env, { actorUserId: user.id, action: "command.signed_in", targetType: "platform_user", targetId: user.id });
-  return c.json({ ok: true });
+  return c.json({ ok: true, ...(recoveryCodes ? { recoveryCodes } : {}) });
 });
 
 app.delete("/session", async (c) => {
@@ -107,7 +109,9 @@ const addSchema = z.object({ email: z.string().email().max(254), role: z.enum(PL
  */
 async function startClean(db: D1Database, userId: string) {
   const ts = now();
-  await run(db, "UPDATE platform_users SET password_hash = '!passwordless', mfa_secret = NULL, mfa_enabled = 0, mfa_last_step = NULL WHERE id = ?", [userId]);
+  await run(db, "UPDATE platform_users SET password_hash = '!passwordless', mfa_secret = NULL, mfa_pending_secret = NULL, mfa_enabled = 0, mfa_last_step = NULL WHERE id = ?", [userId]);
+  await run(db, "DELETE FROM mfa_recovery_codes WHERE user_id = ?", [userId]);
+  await run(db, "UPDATE mfa_challenges SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL", [ts, userId]);
   await run(db, "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [ts, userId]);
   await run(db, "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", [ts, userId]);
   await revokeCommandSessions(db, userId);

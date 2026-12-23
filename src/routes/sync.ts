@@ -3,6 +3,7 @@ import type { Env, AppVariables } from "../types";
 import { all, first, run, newId, now } from "../lib/db";
 import { audit } from "../lib/audit";
 import { can, classScope, inClassScope, loadAccess, type Access, type ClassScope } from "../lib/access";
+import { setupDeadline } from "../lib/mfa";
 import { schoolIsClosed } from "../middleware/auth";
 import { signedSnapshot, buildSnapshot, updateSubscription } from "../lib/entitlements";
 import {
@@ -66,7 +67,7 @@ async function resolveSyncContext(c: any): Promise<SyncCtx | null> {
     // The same conditions as a browser session, checked again on every call.
     const member = await first<any>(
       c.env.DB,
-      `SELECT m.role, t.status AS school_status FROM memberships m
+      `SELECT m.role, t.status AS school_status, u.mfa_enabled FROM memberships m
          JOIN platform_users u ON u.id = m.user_id JOIN tenants t ON t.id = m.tenant_id
         WHERE m.tenant_id = ? AND m.user_id = ? AND m.status = 'active' AND u.status = 'active'`,
       [device.tenant_id, device.user_id],
@@ -74,6 +75,11 @@ async function resolveSyncContext(c: any): Promise<SyncCtx | null> {
     if (!member || schoolIsClosed(member.school_status)) return null;
     const access = await loadAccess(c.env.DB, device.tenant_id, device.user_id, member.role);
     if (!can(access, ...OFFLINE_USERS)) return null;
+    // A device connected before two-step was on must be connected again with a code.
+    // Records waiting on the device are kept and sent after that.
+    if (member.mfa_enabled && !device.two_step_at) return null;
+    const deadline = await setupDeadline(c.env.DB, { id: device.user_id, twoStep: !!member.mfa_enabled }, access);
+    if (deadline && deadline <= now()) return null;
     await run(c.env.DB, "UPDATE sync_devices SET last_seen_at = ? WHERE id = ?", [now(), device.id]);
     return {
       tenantId: device.tenant_id,
@@ -754,13 +760,13 @@ app.post("/devices", async (c) => {
   let deviceId: string;
   if (existing) {
     deviceId = existing.id;
-    await run(c.env.DB, "UPDATE sync_devices SET user_id = ?, name = ?, platform = ?, app_version = ?, token_hash = ?, status = 'active', revoked_at = NULL WHERE id = ?", [user.id, name, platform, appVersion, tokenHash, deviceId]);
+    await run(c.env.DB, "UPDATE sync_devices SET user_id = ?, name = ?, platform = ?, app_version = ?, token_hash = ?, status = 'active', revoked_at = NULL, two_step_at = ? WHERE id = ?", [user.id, name, platform, appVersion, tokenHash, c.get("mfaMethod") ? now() : null, deviceId]);
   } else {
     deviceId = newId("dev");
     await run(
       c.env.DB,
-      "INSERT INTO sync_devices (id, tenant_id, user_id, name, platform, app_version, device_key, token_hash, status) VALUES (?,?,?,?,?,?,?,?,?)",
-      [deviceId, tenant.tenantId, user.id, name, platform, appVersion, deviceKey, tokenHash, "active"],
+      "INSERT INTO sync_devices (id, tenant_id, user_id, name, platform, app_version, device_key, token_hash, status, two_step_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      [deviceId, tenant.tenantId, user.id, name, platform, appVersion, deviceKey, tokenHash, "active", c.get("mfaMethod") ? now() : null],
     );
   }
   await audit(c.env, { tenantId: tenant.tenantId, actorUserId: user.id, action: existing ? "sync.device_reregistered" : "sync.device_registered", targetType: "device", targetId: deviceId, metadata: { platform, name } });

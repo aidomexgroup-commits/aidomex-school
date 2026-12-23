@@ -64,10 +64,10 @@ export default function Fees() {
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="bg-muted"><tr><th className="p-3 text-left font-medium text-text-muted">Ref</th><th className="p-3 text-left font-medium text-text-muted">Student</th><th className="p-3 text-left font-medium text-text-muted">Amount</th><th className="p-3 text-left font-medium text-text-muted">Status</th></tr></thead>
+          <thead className="bg-muted"><tr><th className="p-3 text-left font-medium text-text-muted">Ref</th><th className="p-3 text-left font-medium text-text-muted">Student</th><th className="p-3 text-left font-medium text-text-muted">Amount</th><th className="p-3 text-left font-medium text-text-muted">Paid</th><th className="p-3 text-left font-medium text-text-muted">To pay</th><th className="p-3 text-left font-medium text-text-muted">Status</th></tr></thead>
           <tbody>
-            {invoices.length === 0 && <tr><td colSpan={4} className="p-6 text-center text-text-muted">No invoices yet.</td></tr>}
-            {invoices.map(i => <tr key={i.id} className="border-t border-border"><td className="p-3">{i.reference}</td><td className="p-3">{i.first_name} {i.last_name}</td><td className="p-3">{i.amount} {i.currency}</td><td className="p-3">{i.status}</td></tr>)}
+            {invoices.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-text-muted">No invoices yet.</td></tr>}
+            {invoices.map(i => <tr key={i.id} className="border-t border-border"><td className="p-3">{i.reference}</td><td className="p-3">{i.first_name} {i.last_name}</td><td className="p-3">{i.amount} {i.currency}</td><td className="p-3">{i.paid}</td><td className="p-3">{i.balance}</td><td className="p-3">{i.status}</td></tr>)}
           </tbody>
         </table>
       </Card>

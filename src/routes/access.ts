@@ -6,6 +6,7 @@ import { audit } from "../lib/audit";
 import { clientIp, hashIdentifier, rateLimit } from "../lib/otp";
 import { pendingLegalDocs, recordLegalAcceptance, validateLegalAcceptance, type AcceptanceInput } from "../lib/legal";
 import { menuFor, viewsFor } from "../lib/menu";
+import { setupDeadline } from "../lib/mfa";
 import { mailboxAccess } from "../lib/school-email";
 import { schoolIsClosed } from "../middleware/auth";
 
@@ -24,6 +25,8 @@ app.get("/menu", async (c) => {
     const reason = !tenant ? "no_school" : schoolIsClosed(tenant.status) ? "school_unavailable" : "no_active_membership";
     return c.json({ menu: menuFor(null, { mailbox: false }), role: null, views: [], school: null, reason });
   }
+  const setupBy = await setupDeadline(c.env.DB, user, access);
+  if (setupBy && setupBy <= now()) return c.json({ menu: menuFor(null, { mailbox: false }), role: null, views: [], school: null, reason: "two_step_required" });
   const [mail, row, logo] = await Promise.all([
     mailboxAccess(c.env.DB, user.id, tenant.tenantId, access.membershipRole),
     first<any>(c.env.DB, "SELECT branding_json, brand_primary, brand_secondary, brand_accent FROM tenants WHERE id = ?", [tenant.tenantId]),
@@ -44,6 +47,8 @@ app.get("/menu", async (c) => {
       secondaryColor: row?.brand_secondary || legacy.secondaryColor || null,
       accentColor: row?.brand_accent || legacy.accentColor || null,
     },
+    // Until when two-step sign-in must be set up. Empty when there is nothing to do.
+    twoStepBy: setupBy,
     reason: null,
   });
 });

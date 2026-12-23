@@ -5,6 +5,7 @@ import { all, first, now, run } from "../lib/db";
 import { audit } from "../lib/audit";
 import { clientIp, hashIdentifier, rateLimit } from "../lib/otp";
 import { platformCan } from "../lib/platform";
+import { removeTwoStep } from "../lib/mfa";
 import { APPEALABLE, REQUEST_DAYS, act, actionFromKey, appealPath, decideAppeal, refuseRequest, requestSchoolSuspension, type Kind, type TargetType } from "../lib/moderation";
 
 type App = { Bindings: Env; Variables: AppVariables };
@@ -53,7 +54,7 @@ app.get("/users/:id", async (c) => {
   const user = await first<any>(
     c.env.DB,
     `SELECT u.id, u.full_name AS name, u.email, u.status, u.limited_at IS NOT NULL AS limited, u.created_at AS registeredAt, ${LAST_SIGN_IN} AS lastSignIn,
-            EXISTS (SELECT 1 FROM platform_staff p WHERE p.user_id = u.id AND p.status <> 'removed') AS isStaff
+            u.mfa_enabled AS twoStep, EXISTS (SELECT 1 FROM platform_staff p WHERE p.user_id = u.id AND p.status <> 'removed') AS isStaff
        FROM platform_users u WHERE u.id = ?`,
     [id],
   );
@@ -62,7 +63,7 @@ app.get("/users/:id", async (c) => {
     all<any>(c.env.DB, "SELECT t.id AS schoolId, t.name AS school, m.role, m.status FROM memberships m JOIN tenants t ON t.id = m.tenant_id WHERE m.user_id = ? ORDER BY t.name LIMIT 100", [id]),
     history(c.env.DB, "user", id),
   ]);
-  return c.json({ user: { ...user, limited: !!user.limited, isStaff: !!user.isStaff }, memberships, actions });
+  return c.json({ user: { ...user, limited: !!user.limited, twoStep: !!user.twoStep, isStaff: !!user.isStaff }, memberships, actions });
 });
 
 app.get("/schools", async (c) => {
@@ -110,6 +111,19 @@ app.post("/users/:id/actions", async (c) => {
   if (!target) return c.json({ error: "not found" }, 404);
   if (target.staff && target.staff !== "removed") return c.json({ error: "This person is platform staff. An owner changes their access under Platform staff.", code: "platform_staff" }, 409);
   const done = await act(c.env, { type: "user", id, kind: parsed.data.action, reason: parsed.data.reason, actorId: me(c) });
+  return done ? c.json({ ok: true }) : nothing(c);
+});
+
+/** The last way back in, for example for the only owner of a school who lost the phone and the codes. */
+app.post("/users/:id/reset-two-step", async (c) => {
+  const parsed = z.object({ reason: z.string().trim().min(20).max(500) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "write in at least 20 characters how you checked who this person is" }, 400);
+  const id = c.req.param("id");
+  if (id === me(c)) return c.json({ error: "Somebody else must do this for you.", code: "own_access" }, 409);
+  const target = await first<any>(c.env.DB, "SELECT u.id, (SELECT status FROM platform_staff p WHERE p.user_id = u.id) AS staff FROM platform_users u WHERE u.id = ?", [id]);
+  if (!target) return c.json({ error: "not found" }, 404);
+  if (target.staff && target.staff !== "removed") return c.json({ error: "This person is platform staff. An owner resets their two-step sign-in under Platform staff.", code: "platform_staff" }, 409);
+  const done = await removeTwoStep(c.env, { userId: id, actorUserId: me(c), action: "mfa.reset_by_platform", reason: parsed.data.reason });
   return done ? c.json({ ok: true }) : nothing(c);
 });
 

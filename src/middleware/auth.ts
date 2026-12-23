@@ -24,6 +24,7 @@ export async function authMiddleware(c: Ctx, next: any) {
   c.set("membership", null);
   c.set("access", null);
   c.set("sessionId", null);
+  c.set("mfaMethod", null);
   c.set("platform", null);
 
   const auth = c.req.header("authorization");
@@ -34,17 +35,21 @@ export async function authMiddleware(c: Ctx, next: any) {
 
   const row = await first<any>(
     c.env.DB,
-    `SELECT u.id, u.email, u.full_name, u.limited_at
+    `SELECT u.id, u.email, u.full_name, u.limited_at, u.mfa_enabled, s.mfa_method
        FROM auth_sessions s JOIN platform_users u ON u.id = s.user_id
       WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.status = 'active'`,
     [sid, payload.sub as string, new Date().toISOString()],
   );
   if (!row) return next();
+  // The second layer behind the sign-in: with two-step on, a session that never
+  // had the second step is no session.
+  if (row.mfa_enabled && !row.mfa_method) return next();
   c.set("sessionId", sid);
+  c.set("mfaMethod", row.mfa_method || null);
   // The cookie counts only together with the sign-in it was opened from.
   const platform = await loadPlatform(c);
   if (platform && platform.userId === row.id && platform.authSessionId === sid) c.set("platform", platform);
-  c.set("user", { id: row.id, email: row.email, fullName: row.full_name, isPlatformAdmin: !!c.get("platform"), limited: !!row.limited_at });
+  c.set("user", { id: row.id, email: row.email, fullName: row.full_name, isPlatformAdmin: !!c.get("platform"), limited: !!row.limited_at, twoStep: !!row.mfa_enabled });
 
   const tenant = c.get("tenant");
   if (tenant && !schoolIsClosed(tenant.status)) {

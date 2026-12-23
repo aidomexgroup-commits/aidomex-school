@@ -1,23 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import SignInForm from "../components/SignInForm";
+import { CodeForm, TwoStepSetup } from "../components/TwoStep";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
-import Input from "../components/ui/Input";
 import { api } from "../lib/api";
 import { friendlyError, safeNext } from "../lib/nextPath";
 
 type Step = "loading" | "first_step" | "no_access" | "sign_in_again" | "set_up_two_step" | "enter_code" | "open" | "error";
 
 export default function CommandSignIn() {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, secondStepExtra } = useAuth();
   const [params] = useSearchParams();
   const nav = useNavigate();
   const [step, setStep] = useState<Step>("loading");
-  const [code, setCode] = useState("");
-  const [secret, setSecret] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -27,6 +24,9 @@ export default function CommandSignIn() {
   const again = params.get("again") === "1";
   const closed = params.get("closed") === "1";
   const [renewed, setRenewed] = useState(false);
+
+  // The code given at the sign-in here also opens this area.
+  useEffect(() => { secondStepExtra.current = { command: true }; return () => { secondStepExtra.current = {}; }; }, [secondStepExtra]);
 
   const check = useCallback(async () => {
     try { setStep((await api("/command/session")).step); }
@@ -46,22 +46,6 @@ export default function CommandSignIn() {
     catch (e: any) { if (e?.code === "sign_in_again") setStep("sign_in_again"); else setErr(friendlyError(e)); }
     finally { setBusy(false); }
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void attempt(async () => { await api("/command/session", { method: "POST", body: JSON.stringify({ code }) }); setStep("open"); });
-  };
-  const error = err ? <p role="alert" className="text-sm text-red-600">{err}</p> : null;
-  const codeForm = (
-    <form onSubmit={submit} className="space-y-4">
-      <label className="block text-sm font-medium text-text">
-        6-digit code from your authenticator app
-        <Input className="mt-1" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} required autoFocus />
-      </label>
-      {error}
-      <Button className="w-full" disabled={busy || code.length !== 6}>{busy ? "Checking…" : "Open"}</Button>
-    </form>
-  );
-
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#0F1B33] px-4 py-8">
       <Card className="w-full max-w-md p-6">
@@ -71,20 +55,13 @@ export default function CommandSignIn() {
         </p>
         {step === "loading" || step === "open" ? <p className="text-sm text-text-muted">Loading…</p> : null}
         {step === "first_step" && <SignInForm startWithCode onSignedIn={() => setStep("loading")} />}
-        {step === "enter_code" && codeForm}
-        {step === "set_up_two_step" && (!secret ? (
+        {step === "enter_code" && <CodeForm label="Open" allowRecovery={false} busy={busy} error={err} onSend={(given) => void attempt(async () => { await api("/command/session", { method: "POST", body: JSON.stringify(given) }); setStep("open"); })} />}
+        {step === "set_up_two_step" && (
           <div className="space-y-4">
-            <p className="text-sm text-text">You need two-step sign-in before you can continue. Install an authenticator app on your phone first.</p>
-            {error}
-            <Button className="w-full" disabled={busy} onClick={() => void attempt(async () => { setSecret((await api("/mfa/enroll", { method: "POST" })).secret); })}>Set up two-step sign-in</Button>
+            <p className="text-sm text-text">You need two-step sign-in before you can continue.</p>
+            <TwoStepSetup verify={async (code) => (await api("/command/session", { method: "POST", body: JSON.stringify({ code }) })).recoveryCodes} onDone={() => setStep("open")} />
           </div>
-        ) : (
-          <div className="space-y-4">
-            <p className="text-sm text-text">In the app, choose “Enter a setup key” and type this key. Do not share it.</p>
-            <p className="break-all rounded-lg bg-muted p-3 font-mono text-sm">{secret.match(/.{1,4}/g)?.join(" ")}</p>
-            {codeForm}
-          </div>
-        ))}
+        )}
         {step === "sign_in_again" && (
           <div className="space-y-4">
             <p className="text-sm text-text">Your sign-in is not recent enough. Please sign in again.</p>

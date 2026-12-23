@@ -111,7 +111,7 @@ async function platformOwnerSession() {
   const db = (env as any).DB;
   await db.prepare("INSERT INTO platform_users (id, email, password_hash, full_name, mfa_secret, mfa_enabled) VALUES (?,?,'!passwordless','Platform Owner',?,1)").bind(id, email, secret).run();
   await db.prepare("INSERT INTO platform_staff (user_id, role, granted_by, granted_at) VALUES (?,'owner','test',?)").bind(id, new Date().toISOString()).run();
-  const session = await createSession(env as any, { id, email, fullName: "Platform Owner", isPlatformAdmin: false }, {});
+  const session = await createSession(env as any, { id, email, fullName: "Platform Owner", isPlatformAdmin: false }, { mfa: "totp" });
   const opened = await call(new Mailbox(), "POST", "/api/command/session", { code: await totp(secret, Math.floor(Date.now() / 30000)) }, { token: session.token });
   if (opened.status !== 200) throw new Error(`command session failed: ${opened.status}`);
   return { token: session.token, cookie: opened.headers.get("set-cookie")!.split(";")[0] };

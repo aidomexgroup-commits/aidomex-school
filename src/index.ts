@@ -3,7 +3,7 @@ import type { Env, AppVariables } from "./types";
 import { tenantMiddleware } from "./middleware/tenant";
 import { authMiddleware } from "./middleware/auth";
 import { accessControl } from "./middleware/access-control";
-import { sendDepartmentEmail, sendInvitationEmail, sendAccessUpdate, sendAccountNotice, sendMonitorAlert, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
+import { sendDepartmentEmail, sendInvitationEmail, sendAccessUpdate, sendAccountNotice, sendMonitorAlert, sendSecurityNotice, sendSupportEmail, sendWelcomeEmail } from "./lib/email";
 import { all, first } from "./lib/db";
 import { handleInboundEmail, departmentNotifyEmails } from "./lib/school-mail";
 
@@ -270,6 +270,9 @@ async function dispatchNotification(env: Env, body: any): Promise<void> {
       return;
     case "access_update":
       await sendAccessUpdate(env, { to: body.to, kind: body.kind, schoolName: body.schoolName, url: `${appUrl(env)}${body.path}` });
+      return;
+    case "security_notice":
+      await sendSecurityNotice(env, { to: body.to, kind: body.kind, url: `${appUrl(env)}/contact` });
       return;
     case "account_notice":
       await sendAccountNotice(env, { to: body.to, about: body.about, kind: body.kind, url: `${appUrl(env)}${body.path}` });

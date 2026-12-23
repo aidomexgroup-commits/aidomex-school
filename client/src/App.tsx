@@ -22,7 +22,7 @@ import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
 import Attendance from "./pages/Attendance";
 import Fees from "./pages/Fees";
-import Payments from "./pages/Payments";
+import Payments, { Receipt } from "./pages/Payments";
 import Settings from "./pages/Settings";
 import Org from "./pages/Org";
 import Academics from "./pages/Academics";
@@ -85,6 +85,7 @@ export default function App() {
         <Route path="/attendance" element={<Attendance />} />
         <Route path="/fees" element={<Fees />} />
         <Route path="/payments" element={<Payments />} />
+        <Route path="/payments/receipts/:id" element={<Receipt />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/org" element={<Org />} />
         <Route path="/onboarding" element={<OnboardingWizard />} />
@@ -103,6 +104,7 @@ export default function App() {
         <Route path="/parent/timetable" element={<ParentTimetable />} />
         <Route path="/parent/fees" element={<ParentFees />} />
         <Route path="/parent/receipts" element={<ParentReceipts />} />
+        <Route path="/parent/receipts/:id" element={<Receipt family />} />
         <Route path="/parent/reports/:id" element={<ReportCard family />} />
         <Route path="/teacher" element={<TeacherOverview />} />
         <Route path="/teacher/classes" element={<TeacherClasses />} />

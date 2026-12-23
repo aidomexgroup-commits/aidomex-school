@@ -156,13 +156,13 @@ async function invoicesOf(c: any): Promise<any[]> {
 app.get("/parent/receipts", async (c) => {
   const rows = await all<any>(
     c.env.DB,
-    `SELECT r.id, r.receipt_no AS receiptNo, r.amount, r.currency, r.issued_at AS issuedAt, p.channel, i.reference, s.first_name AS firstName, s.last_name AS lastName
+    `SELECT r.id, r.receipt_no AS receiptNo, r.amount, r.currency, r.issued_at AS issuedAt, p.channel, p.reversal_of IS NOT NULL AS isReversal, EXISTS (SELECT 1 FROM payment_intents x WHERE x.reversal_of = p.id) AS isReversed, i.reference, s.first_name AS firstName, s.last_name AS lastName
        FROM receipts r JOIN payment_intents p ON p.id = r.payment_intent_id AND p.tenant_id = r.tenant_id JOIN invoices i ON i.id = p.invoice_id AND i.tenant_id = r.tenant_id
        JOIN students s ON s.id = i.student_id AND s.tenant_id = i.tenant_id
       WHERE r.tenant_id = ? AND i.student_id IN (SELECT value FROM json_each(?)) ORDER BY r.issued_at DESC`,
     [c.get("tenant")!.tenantId, JSON.stringify(linkedStudents(c))],
   );
-  return c.json({ receipts: rows });
+  return c.json({ receipts: rows.map((r) => ({ ...r, isReversal: !!r.isReversal, isReversed: !!r.isReversed })) });
 });
 
 /** A published report card of a linked student. Anything else does not exist for the family. */

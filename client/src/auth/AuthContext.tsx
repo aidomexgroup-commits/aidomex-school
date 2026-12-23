@@ -1,6 +1,8 @@
-import { createContext, useContext, useState, useEffect } from "react";
-import type { ReactNode } from "react";
+import { createContext, useContext, useRef, useState, useEffect } from "react";
+import type { ReactNode, RefObject } from "react";
+import { SecondStepDialog } from "../components/TwoStep";
 import { withHumanCheck } from "../lib/humanCheck";
+import { friendlyError } from "../lib/nextPath";
 import { api, setToken, setTenantSlug, getToken, getTenantSlug, SESSION_ENDED } from "../lib/api";
 
 type User = { id: string; email: string; name: string };
@@ -22,6 +24,8 @@ type Ctx = {
   requestEmailCode: (email: string, tenantSlug?: string) => Promise<{ resendAfterSeconds: number }>;
   verifyEmailCode: (email: string, code: string, tenantSlug?: string, fullName?: string) => Promise<OtpResult>;
   applyInvitation: (inviteToken: string, legalAcceptance?: unknown) => Promise<void>;
+  /** What a sign-in page adds to the second step, so that one code is enough for it. */
+  secondStepExtra: RefObject<object>;
   logout: () => Promise<void>;
   setTenant: (slug: string | null) => void;
 };
@@ -62,8 +66,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setTenantState(null);
   };
 
+  const secondStepExtra = useRef<object>({});
+  // Some accounts need a second step. The page that started the sign-in simply
+  // waits: it goes on when the code is right, or gets the reason why not.
+  const [second, setSecond] = useState<{ challenge: string; done: (d: any) => void; fail: (e: Error) => void } | null>(null);
+  const complete = (d: any): Promise<any> => (d.mfaRequired ? new Promise((done, fail) => setSecond({ challenge: d.challenge, done, fail })) : Promise.resolve(d));
+  const sendSecond = async (given: object): Promise<string | null> => {
+    try {
+      const d = await api("/auth/mfa/verify", { method: "POST", body: JSON.stringify({ challenge: second!.challenge, ...given, ...secondStepExtra.current }) });
+      setSecond(null); second!.done(d);
+      return null;
+    } catch (e: any) {
+      if (e?.code !== "sign_in_again") return friendlyError(e);
+      setSecond(null); second!.fail(e);
+      return null;
+    }
+  };
+
   const login = async (email: string, password: string, ts?: string) => {
-    const d = await api("/auth/login", { method: "POST", body: JSON.stringify({ email, password, tenantSlug: ts }) });
+    const d = await complete(await api("/auth/login", { method: "POST", body: JSON.stringify({ email, password, tenantSlug: ts }) }));
     applySession(d.token, d.user, d.tenantSlug ?? null);
   };
 
@@ -88,10 +109,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyEmailCode = async (email: string, code: string, ts?: string, fullName?: string): Promise<OtpResult> => {
-    const d = await api("/auth/otp/verify", {
+    const d = await complete(await api("/auth/otp/verify", {
       method: "POST",
       body: JSON.stringify({ email, code, tenantSlug: ts || undefined, fullName: fullName || undefined }),
-    });
+    }));
     applySession(d.token, d.user, d.tenantSlug ?? null);
     if (d.membership) setTenantState({ id: d.membership.tenantId, slug: d.membership.slug, name: d.membership.name });
     return { isNewUser: d.isNewUser, membership: d.membership };
@@ -117,8 +138,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setTenant = (s: string | null) => { setTenantSlug(s); setTenantSlugState(s); setTenantState(null); };
 
   return (
-    <AuthContext.Provider value={{ user, tenant, tenantSlug, loading, login, createSchool, registerAccount, requestEmailCode, verifyEmailCode, applyInvitation, logout, setTenant }}>
+    <AuthContext.Provider value={{ user, tenant, tenantSlug, loading, login, createSchool, registerAccount, requestEmailCode, verifyEmailCode, applyInvitation, secondStepExtra, logout, setTenant }}>
       {children}
+      {second && <SecondStepDialog key={second.challenge} onSend={sendSecond} onCancel={() => { setSecond(null); second.fail(new Error("The sign-in was cancelled.")); }} />}
     </AuthContext.Provider>
   );
 }

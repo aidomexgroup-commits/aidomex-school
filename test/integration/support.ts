@@ -55,7 +55,9 @@ export async function registerSchool(label = "school"): Promise<TestSession> {
     email: row.email,
     fullName: row.full_name || "Admin",
     isPlatformAdmin: !!row.is_platform_admin,
-  }, { tenantSlug: row.slug });
+  }, { tenantSlug: row.slug, mfa: "totp" });
+  // An owner works with two-step sign-in, as after a finished setup.
+  await (env as any).DB.prepare("UPDATE platform_users SET mfa_secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', mfa_enabled = 1 WHERE id = ?").bind(row.id).run();
 
   return { token: session.token, slug: row.slug, email };
 }

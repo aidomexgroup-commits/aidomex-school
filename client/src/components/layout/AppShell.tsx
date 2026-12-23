@@ -7,6 +7,8 @@ import Icon, { type IconName } from "../home/Icon";
 import LegalAcceptanceGate from "../LegalAcceptanceGate";
 import NoSchool from "../NoSchool";
 import Notices from "../Notices";
+import { TwoStepGate } from "../TwoStep";
+import { showDay } from "../../lib/load";
 import { signInPath } from "../../lib/nextPath";
 import { hold } from "../../lib/measureChoice";
 
@@ -20,7 +22,9 @@ type Workspace = {
   views: View[];
   role: string | null;
   school: { name: string; logoId: string | null; primaryColor: string | null; secondaryColor: string | null; accentColor: string | null } | null;
-  reason: "no_school" | "no_active_membership" | "school_unavailable" | null;
+  reason: "no_school" | "no_active_membership" | "school_unavailable" | "two_step_required" | null;
+  /** Two-step sign-in must be set up by then. */
+  twoStepBy?: string | null;
 };
 
 const ROLE_NAMES: Record<string, string> = {
@@ -32,6 +36,8 @@ const PARENT_PAGES: [RegExp, string[]][] = [
   [/^\/institution$/, ["/institution-setup"]],
   [/^\/report-card\//, ["/grading"]],
   [/^\/parent\/reports\//, ["/parent/reports"]],
+  [/^\/payments\/receipts\//, ["/payments"]],
+  [/^\/parent\/receipts\//, ["/parent/receipts"]],
 ];
 /** Where a teacher finds what a school-wide page shows, for bookmarks and older links. */
 const TEACHING_PAGE: Record<string, string> = { "/dashboard": "/teacher", "/students": "/teacher/students", "/attendance": "/teacher/attendance", "/grading": "/teacher/assessments" };
@@ -165,6 +171,7 @@ export default function AppShell() {
 
   const page = () => {
     if (!workspace) return menuError ? null : <p className="p-8 text-sm text-text-muted">Loading…</p>;
+    if (workspace.reason === "two_step_required" && path !== "/support") return <TwoStepGate />;
     if (workspace.reason && !opens(allItems, path)) {
       return <NoSchool slug={requestedSchool || tenantSlug} reason={workspace.reason} schools={schools} onOpen={(slug) => switchTo(slug, schools.find((s) => s.slug === slug)?.roles[0] || "")} />;
     }
@@ -196,7 +203,7 @@ export default function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-muted" style={brandStyle}>
-      <aside className="app-sidebar hidden w-64 shrink-0 flex-col lg:flex">
+      <aside className="app-sidebar hidden w-64 shrink-0 flex-col lg:flex print:hidden!">
         <div className="flex h-16 items-center border-b border-white/10 px-5">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white text-sm font-extrabold text-brand" aria-hidden="true">
@@ -220,10 +227,10 @@ export default function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 items-center justify-between gap-4 border-b border-border bg-white px-4 md:px-6">
-          <div className="flex items-center gap-3">
+        <header className="print:hidden! flex h-16 items-center justify-between gap-4 border-b border-border bg-white px-4 md:px-6">
+          <div className="flex min-w-0 items-center gap-3">
             <button
-              className="rounded-lg p-2 text-text-muted hover:bg-brand-soft lg:hidden"
+              className="shrink-0 rounded-lg p-2 text-text-muted hover:bg-brand-soft lg:hidden"
               aria-label="Open menu"
               onClick={() => setMobileOpen(true)}
             >
@@ -232,12 +239,12 @@ export default function AppShell() {
               </svg>
             </button>
             {logoUrl ? <img src={logoUrl} alt={`${schoolName} logo`} className="h-9 w-9 shrink-0 rounded-lg object-contain" /> : null}
-            <div>
+            <div className="min-w-0">
               <h1 className="text-sm font-semibold text-brand truncate">{schoolName}</h1>
               <p className="text-[11px] text-text-muted">{view ? ROLE_NAMES[view.role] || view.role : "School workspace"}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {switcher && <div className="hidden md:block">{switcher}</div>}
             <div className="relative hidden xl:block">
               <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -276,12 +283,13 @@ export default function AppShell() {
             </div>
           </div>
         )}
-        {switcher && <div className="border-b border-border bg-white px-4 py-2 md:hidden">{switcher}</div>}
+        {switcher && <div className="print:hidden! border-b border-border bg-white px-4 py-2 md:hidden">{switcher}</div>}
         <main className="flex-1 p-4 md:p-6">
           {notice && <p role="alert" className="mb-4 rounded-lg border border-border bg-white p-4 text-sm text-text">{notice}</p>}
-          <Notices page={path} />
+          <div className="print:hidden"><Notices page={path} /></div>
+          {workspace?.twoStepBy && path !== "/mfa" && <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 print:hidden">Your role needs two-step sign-in from {showDay(workspace.twoStepBy)}. <Link to="/mfa" className="font-medium underline">Set it up now</Link></p>}
           {page()}
-          <footer className="platform-footer mt-8">
+          <footer className="platform-footer mt-8 print:hidden">
             BIG SCHOOLS · A product of Aidomex Group Ltd ·{" "}
             <Link to="/legal/terms" className="underline">Legal</Link>
           </footer>

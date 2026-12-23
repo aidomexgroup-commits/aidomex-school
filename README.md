@@ -35,6 +35,8 @@ The old seeded administrator has no special access and its published password no
 - Parents ask on the school's page. An owner or administrator decides in `/people`, picks the child and writes how they checked. Removing the last child closes the parent's access.
 - Staff join only by invitation (single use, 7 days, one address). Pausing or ending access works at the next request, and one active administrator always stays.
 - Parents work in `/parent`, teachers in `/teacher`. Teachers enter marks and send them to the school; an owner or administrator publishes marks and report cards in `/grading`. After that a mark changes only through a correction with a reason.
+- Owners, administrators and finance staff need two-step sign-in (`/mfa`). A lost phone: a recovery code, a reset by another administrator in `/people`, or a reset by support in `/command/users`.
+- Finance staff record cash in `/payments`. A recorded payment is never edited; a mistake is reversed with a reason. Online payment is not offered to families.
 - Reports: `docs/iam/02-report.md` (permissions, proof, staging, undo) and `docs/command/report.md` (command center, production).
 
 ## Key endpoints

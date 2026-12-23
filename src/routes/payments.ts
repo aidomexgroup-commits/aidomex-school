@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 import { can } from "../lib/access";
 import { audit } from "../lib/audit";
+import { recordCash, reverseCash } from "../lib/cash";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -106,7 +107,7 @@ const signedIn = async (c: any, next: any) => {
   const t = requireTenant(c); if (t) return t;
   await next();
 };
-for (const path of ["/intents", "/intents/*", "/receipts", "/config"]) app.use(path, signedIn);
+for (const path of ["/intents", "/intents/*", "/receipts", "/receipts/*", "/cash/*", "/config"]) app.use(path, signedIn);
 
 async function isOwnInvoice(c: any, invoiceId: string | null): Promise<boolean> {
   const row = await first<any>(c.env.DB, "SELECT student_id FROM invoices WHERE tenant_id=? AND id=?", [c.get("tenant")!.tenantId, invoiceId || ""]);
@@ -148,11 +149,74 @@ app.get("/intents/:id", async (c) => {
   return c.json({ intent: row, receipt });
 });
 
+// ---------- Cash ----------
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d));
+const cashSchema = z.object({
+  invoiceId: z.string().min(1).max(100),
+  amount: z.number().positive().max(1e12).refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-4),
+  receivedOn: day,
+  payerName: z.string().trim().max(120).optional(),
+  /** Made once by the form, so that sending it twice records one payment. */
+  key: z.string().uuid(),
+  confirmDuplicate: z.boolean().optional(),
+});
+app.post("/cash", async (c) => {
+  const parsed = cashSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Choose an invoice and enter an amount and the day the cash was received." }, 400);
+  const d = parsed.data;
+  // One day ahead is allowed, because the school may be ahead of the server's clock.
+  if (Date.parse(d.receivedOn) > Date.now() + 24 * 60 * 60 * 1000) return c.json({ error: "The day cannot be in the future." }, 400);
+  const res = await recordCash(c.env, { tenantId: c.get("tenant")!.tenantId, userId: c.get("user")!.id }, {
+    ...d, amount: Math.round(d.amount * 100) / 100, payerName: d.payerName || null, confirmDuplicate: !!d.confirmDuplicate,
+  });
+  if (!res.ok) { const { ok: _ok, status, ...body } = res; return c.json(body, status); }
+  return c.json({ id: res.id, receiptId: res.receiptId, receiptNo: res.receiptNo, repeated: res.repeated }, res.repeated ? 200 : 201);
+});
+
+app.post("/cash/:id/reverse", async (c) => {
+  const parsed = z.object({ reason: z.string().trim().min(5).max(500) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Please write a reason of at least 5 characters." }, 400);
+  const res = await reverseCash(c.env, { tenantId: c.get("tenant")!.tenantId, userId: c.get("user")!.id }, c.req.param("id"), parsed.data.reason);
+  if (!res.ok) { const { ok: _ok, status, ...body } = res; return c.json(body, status); }
+  return c.json({ id: res.id, receiptId: res.receiptId, receiptNo: res.receiptNo }, 201);
+});
+
+// ---------- Receipts ----------
+
+const RECEIPT = `r.id, r.receipt_no AS receiptNo, r.amount, r.currency, r.issued_at AS issuedAt, p.id AS paymentId, p.channel, p.received_on AS receivedOn, p.payer_name AS payerName, p.reason,
+    p.reversal_of IS NOT NULL AS isReversal, i.reference, s.first_name || ' ' || s.last_name AS studentName, s.admission_no AS admissionNo, u.full_name AS recordedBy,
+    o.id AS reversesReceiptId, o.receipt_no AS reversesReceiptNo, x.id AS reversedByReceiptId, x.receipt_no AS reversedByReceiptNo
+  FROM receipts r JOIN payment_intents p ON p.id = r.payment_intent_id AND p.tenant_id = r.tenant_id
+  JOIN invoices i ON i.id = p.invoice_id AND i.tenant_id = r.tenant_id JOIN students s ON s.id = i.student_id AND s.tenant_id = i.tenant_id
+  LEFT JOIN platform_users u ON u.id = p.recorded_by
+  LEFT JOIN receipts o ON o.payment_intent_id = p.reversal_of AND o.tenant_id = r.tenant_id
+  LEFT JOIN payment_intents rp ON rp.reversal_of = p.id AND rp.tenant_id = p.tenant_id LEFT JOIN receipts x ON x.payment_intent_id = rp.id`;
+
 app.get("/receipts", async (c) => {
   const t = c.get("tenant")!;
-  const r = requireRole("owner","admin","bursar")(c); if (r) return r;
-  const rows = await all(c.env.DB, "SELECT r.*, pi.channel FROM receipts r JOIN payment_intents pi ON pi.id=r.payment_intent_id WHERE r.tenant_id=? ORDER BY r.issued_at DESC LIMIT 100", [t.tenantId]);
-  return c.json({ receipts: rows });
+  const q = (c.req.query("q") || "").trim().slice(0, 80);
+  const rows = await all<any>(
+    c.env.DB,
+    `SELECT ${RECEIPT} WHERE r.tenant_id = ?1 AND (?2 = '' OR instr(lower(r.receipt_no || ' ' || i.reference || ' ' || s.first_name || ' ' || s.last_name || ' ' || COALESCE(s.admission_no, '')), lower(?2)))
+      ORDER BY r.issued_at DESC, r.rowid DESC LIMIT 100`,
+    [t.tenantId, q],
+  );
+  return c.json({
+    receipts: rows.map((x) => ({ ...x, isReversal: !!x.isReversal })),
+    may: { record: can(c.get("access"), "payments.cash.write"), reverse: can(c.get("access"), "payments.cash.reverse") },
+  });
+});
+
+/** One receipt, for reading and printing. A family sees those of its approved children, without the school's own notes. */
+app.get("/receipts/:id", async (c) => {
+  const t = c.get("tenant")!;
+  c.header("Cache-Control", "private, no-store");
+  const row = await first<any>(c.env.DB, `SELECT i.id AS invoiceId, i.amount AS invoiceAmount, i.status AS invoiceStatus, ${RECEIPT} WHERE r.tenant_id = ? AND r.id = ?`, [t.tenantId, c.req.param("id")]);
+  const staff = can(c.get("access"), "fees.read");
+  if (!row || (!staff && !(await isOwnInvoice(c, row.invoiceId)))) return c.json({ error: "not found" }, 404);
+  await audit(c.env, { tenantId: t.tenantId, actorUserId: c.get("user")!.id, action: "receipt.viewed", targetType: "receipt", targetId: row.id });
+  return c.json({ receipt: { ...row, isReversal: !!row.isReversal, reason: staff ? row.reason : null }, school: t.name, mayReverse: can(c.get("access"), "payments.cash.reverse") });
 });
 
 // Payment config per tenant

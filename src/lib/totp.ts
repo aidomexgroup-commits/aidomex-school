@@ -38,23 +38,27 @@ export async function totp(secret: string, step: number): Promise<string> {
   return (code % 1000000).toString().padStart(6, "0");
 }
 
+/** The time window a code belongs to, or null. Neighbours count, for clocks that are slightly off. */
+export async function matchTotpStep(secret: string, code: unknown): Promise<number | null> {
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return null;
+  const now = Math.floor(Date.now() / 1000 / STEP_SECONDS);
+  for (const step of [now, now - 1, now + 1]) if ((await totp(secret, step)) === code) return step;
+  return null;
+}
+
 /**
  * Checks a two-step code and uses it up. The neighbouring windows are accepted
  * for clocks that are slightly off; a code can never be used twice.
  */
 export async function useTotp(db: D1Database, userId: string, code: unknown): Promise<boolean> {
-  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return false;
   const row = await first<any>(db, "SELECT mfa_secret FROM platform_users WHERE id = ?", [userId]);
   if (!row?.mfa_secret) return false;
-  const now = Math.floor(Date.now() / 1000 / STEP_SECONDS);
-  for (const step of [now, now - 1, now + 1]) {
-    if ((await totp(row.mfa_secret, step)) !== code) continue;
-    const used = await run(
-      db,
-      "UPDATE platform_users SET mfa_last_step = ? WHERE id = ? AND mfa_secret = ? AND (mfa_last_step IS NULL OR mfa_last_step < ?)",
-      [step, userId, row.mfa_secret, step],
-    );
-    return !!used.meta?.changes;
-  }
-  return false;
+  const step = await matchTotpStep(row.mfa_secret, code);
+  if (step === null) return false;
+  const used = await run(
+    db,
+    "UPDATE platform_users SET mfa_last_step = ? WHERE id = ? AND mfa_secret = ? AND (mfa_last_step IS NULL OR mfa_last_step < ?)",
+    [step, userId, row.mfa_secret, step],
+  );
+  return !!used.meta?.changes;
 }

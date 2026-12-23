@@ -80,9 +80,12 @@ when the rules and this file differ; `npm run test:offline -- proof -u` writes i
 | POST /people/requests/:id | yes | yes |  |  |  |  |  |
 | GET /people/students | yes | yes |  |  |  |  |  |
 | GET /people/links | yes | yes |  |  |  |  |  |
+| GET /people/links/:id/history | yes | yes |  |  |  |  |  |
+| POST /people/links/approve | yes | yes |  |  |  |  |  |
 | POST /people/links/:id | yes | yes |  |  |  |  |  |
 | GET /people/members | yes | yes |  |  |  |  |  |
 | POST /people/members/:userId/status | yes | yes |  |  |  |  |  |
+| POST /people/members/:userId/reset-two-step | yes | yes |  |  |  |  |  |
 | GET /people/members/:userId/classes | yes | yes |  |  |  |  |  |
 | POST /people/members/:userId/classes | yes | yes |  |  |  |  |  |
 | POST /people/members/:userId/classes/:id/remove | yes | yes |  |  |  |  |  |
@@ -174,7 +177,10 @@ when the rules and this file differ; `npm run test:offline -- proof -u` writes i
 | GET /fees/invoices/:id | yes | yes | yes |  |  |  |  |
 | POST /payments/intents | yes | yes | yes |  |  | own |  |
 | GET /payments/intents/:id | yes | yes | yes |  |  | own |  |
+| POST /payments/cash | yes | yes | yes |  |  |  |  |
+| POST /payments/cash/:id/reverse | yes | yes | yes |  |  |  |  |
 | GET /payments/receipts | yes | yes | yes |  |  |  |  |
+| GET /payments/receipts/:id | yes | yes | yes |  |  | own |  |
 | GET /payments/config | yes | yes |  |  |  |  |  |
 | PUT /payments/config | yes | yes |  |  |  |  |  |
 | GET /finance/payment-plans | yes | yes | yes |  |  |  |  |
@@ -326,6 +332,8 @@ when the rules and this file differ; `npm run test:offline -- proof -u` writes i
 - `POST /api/mfa/enroll`
 - `POST /api/mfa/verify`
 - `GET /api/mfa/status`
+- `POST /api/mfa/recovery-codes`
+- `POST /api/mfa/disable`
 - `GET /api/account/notices`
 - `POST /api/account/notices/:id/seen`
 - `GET /api/support/tickets`
@@ -393,6 +401,7 @@ when the rules and this file differ; `npm run test:offline -- proof -u` writes i
 - `PUT /api/command/support-settings/readers/:userId` (staff.manage, recent sign-in)
 - `GET /api/command/users` (accounts.read)
 - `GET /api/command/users/:id` (accounts.read)
+- `POST /api/command/users/:id/reset-two-step` (accounts.moderate, recent sign-in)
 - `POST /api/command/users/:id/actions` (accounts.moderate, recent sign-in)
 - `GET /api/command/schools` (accounts.read)
 - `GET /api/command/schools/:id` (accounts.read)
@@ -417,6 +426,7 @@ when the rules and this file differ; `npm run test:offline -- proof -u` writes i
 - `POST /api/auth/reset-password`
 - `POST /api/auth/otp/request`
 - `POST /api/auth/otp/verify`
+- `POST /api/auth/mfa/verify`
 - `POST /api/auth/logout`
 - `POST /api/auth/accept-invitation`
 - `GET /api/public/schools`

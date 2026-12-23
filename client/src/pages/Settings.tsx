@@ -20,7 +20,6 @@ export default function Settings() {
   const [subjects, setSubjects] = useState<any[]>([]);
   const [className, setClassName] = useState("");
   const [subjectName, setSubjectName] = useState("");
-  const [payCfg, setPayCfg] = useState({ provider: "mtn", merchantId: "", settlementAccount: "", enabledChannels: ["mtn_momo"] });
   const [pub, setPub] = useState({
     isPublicListing: false,
     admissionsOpen: false,
@@ -59,7 +58,6 @@ export default function Settings() {
     }).catch(()=>{});
     api("/school/classes").then(d => setClasses(d.classes || [])).catch(()=>{});
     api("/school/subjects").then(d => setSubjects(d.subjects || [])).catch(()=>{});
-    api("/payments/config").then(d => { if (d.config) setPayCfg({ provider: d.config.provider, merchantId: d.config.merchant_id || "", settlementAccount: d.config.settlement_account || "", enabledChannels: JSON.parse(d.config.enabled_channels || "[]") }); }).catch(()=>{});
     api("/legal/consents").then(d => setConsents(d.consents || [])).catch(()=>{});
     api("/legal/acceptances").then(d => setAcceptances(d.acceptances || [])).catch(()=>{});
   };
@@ -67,7 +65,6 @@ export default function Settings() {
 
   const addClass = async (e: React.FormEvent) => { e.preventDefault(); try { await api("/school/classes", { method: "POST", body: JSON.stringify({ name: className }) }); setClassName(""); load(); } catch (e:any){ setMsg(e.message);} };
   const addSubject = async (e: React.FormEvent) => { e.preventDefault(); try { await api("/school/subjects", { method: "POST", body: JSON.stringify({ name: subjectName }) }); setSubjectName(""); load(); } catch (e:any){ setMsg(e.message);} };
-  const savePay = async (e: React.FormEvent) => { e.preventDefault(); try { await api("/payments/config", { method: "PUT", body: JSON.stringify(payCfg) }); setMsg("Payment config saved."); } catch (e:any){ setMsg(e.message);} };
   const requestConsent = async (e: React.FormEvent) => {
     e.preventDefault();
     setConsentMsg("");
@@ -206,16 +203,6 @@ export default function Settings() {
             </table>
           </div>
         )}
-      </Card>
-
-      <Card className="p-4">
-        <h3 className="font-semibold text-brand mb-3">Payment gateway (school-owned)</h3>
-        <form onSubmit={savePay} className="grid md:grid-cols-2 gap-2">
-          <Input placeholder="Provider" value={payCfg.provider} onChange={e=>setPayCfg({...payCfg,provider:e.target.value})} />
-          <Input placeholder="Merchant ID" value={payCfg.merchantId} onChange={e=>setPayCfg({...payCfg,merchantId:e.target.value})} />
-          <Input placeholder="Settlement account" value={payCfg.settlementAccount} onChange={e=>setPayCfg({...payCfg,settlementAccount:e.target.value})} />
-          <Button>Save</Button>
-        </form>
       </Card>
     </div>
   );

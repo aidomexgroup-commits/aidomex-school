@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { env } from "cloudflare:test";
 import { app } from "../../src/index";
+import { totp } from "../../src/lib/totp";
 import { useKnownInvitationToken } from "./support";
 
 const TEST_SECRET = "integration-test-secret";
@@ -22,6 +23,15 @@ const USER_LEGAL = {
 };
 
 type SentEmail = { to: string; from: string; subject: string; html: string; text: string };
+
+/** What a new owner does before the first school page opens. */
+async function setUpTwoStep(mailbox: Mailbox, who: { token: string; tenant: { slug: string } }) {
+  const at = { token: who.token, tenant: who.tenant.slug };
+  const blocked = await call(mailbox, "GET", "/api/students", undefined, at);
+  expect(((await blocked.json()) as any).code).toBe("two_step_setup_required");
+  const { secret } = (await (await call(mailbox, "POST", "/api/mfa/enroll", {}, at)).json()) as any;
+  expect((await call(mailbox, "POST", "/api/mfa/verify", { code: await totp(secret, Math.floor(Date.now() / 30000)) }, at)).status).toBe(200);
+}
 
 class Mailbox {
   sent: SentEmail[] = [];
@@ -401,6 +411,7 @@ describe("passwordless email authentication", () => {
     );
     expect(register.status).toBe(201);
     const owner = (await register.json()) as any;
+    await setUpTwoStep(mailbox, owner);
 
     const inviteeEmail = uniqueEmail("teacher");
     const invite = await call(
@@ -486,6 +497,7 @@ describe("passwordless email authentication", () => {
     const body = (await created.json()) as any;
     expect(body.tenant.slug).toBeTruthy();
 
+    await setUpTwoStep(mailbox, body);
     const onboarding = await call(mailbox, "GET", "/api/onboarding/school", undefined, {
       token: body.token,
       tenant: body.tenant.slug,

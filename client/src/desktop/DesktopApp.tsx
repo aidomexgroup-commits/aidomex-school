@@ -59,6 +59,9 @@ export default function DesktopApp() {
   const [schoolCode, setSchoolCode] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Set while the server waits for the code from the authenticator app.
+  const [challenge, setChallenge] = useState("");
+  const [secondCode, setSecondCode] = useState("");
   const [deviceName, setDeviceName] = useState("School Office PC");
 
   // Data
@@ -173,12 +176,17 @@ export default function DesktopApp() {
     setBusy(true); setError(null); setNotice(null);
     try {
       const base = serverUrl.replace(/\/$/, "");
-      const res = await fetch(`${base}/api/auth/login`, {
+      const digits = secondCode.replace(/\s/g, "");
+      const second = /^\d{6}$/.test(digits) ? { code: digits } : { recoveryCode: secondCode.trim() };
+      const res = await fetch(`${base}/api/auth/${challenge ? "mfa/verify" : "login"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Tenant-Slug": schoolCode.trim() },
-        body: JSON.stringify({ email: email.trim(), password, tenantSlug: schoolCode.trim() }),
+        body: JSON.stringify(challenge ? { challenge, ...second } : { email: email.trim(), password, tenantSlug: schoolCode.trim() }),
       });
       const data = await res.json().catch(() => ({}));
+      setSecondCode("");
+      if (data.mfaRequired) { setChallenge(data.challenge); return; }
+      if (res.ok || data.code === "sign_in_again") setChallenge("");
       if (!res.ok) throw new Error(data.error || "Online sign in failed. Check the school code, email and password.");
       const credential = await deriveOfflineCredential(password);
       const existingKey = await secureStoreGet("device_key");
@@ -305,10 +313,11 @@ export default function DesktopApp() {
             <form onSubmit={connectOnline} className="mt-4 space-y-3">
               <label className="block text-xs font-semibold text-text-muted">Server address<input className={`${input} mt-1`} value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} required /></label>
               <label className="block text-xs font-semibold text-text-muted">School code<input className={`${input} mt-1`} value={schoolCode} onChange={(e) => setSchoolCode(e.target.value)} placeholder="e.g. mulanda" required /></label>
-              <label className="block text-xs font-semibold text-text-muted">Email<input className={`${input} mt-1`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={lastEmail} required /></label>
+              <label className="block text-xs font-semibold text-text-muted">Email<input className={`${input} mt-1`} type="email" value={email} onChange={(e) => { setEmail(e.target.value); setChallenge(""); }} placeholder={lastEmail} required /></label>
               <label className="block text-xs font-semibold text-text-muted">Password<input className={`${input} mt-1`} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
               <label className="block text-xs font-semibold text-text-muted">Device name<input className={`${input} mt-1`} value={deviceName} onChange={(e) => setDeviceName(e.target.value)} /></label>
-              <button className={btn} disabled={busy}>{busy ? "Please wait…" : "Connect device and download school data"}</button>
+              {challenge && <label className="block text-xs font-semibold text-text-muted">Code from your authenticator app, or a recovery code<input className={`${input} mt-1`} value={secondCode} onChange={(e) => setSecondCode(e.target.value)} autoComplete="one-time-code" required autoFocus /></label>}
+              <button className={btn} disabled={busy}>{busy ? "Please wait…" : challenge ? "Continue" : "Connect device and download school data"}</button>
             </form>
             {cachedUsers.length > 0 && (
               <form onSubmit={connectOffline} className="mt-6 border-t border-border pt-4">

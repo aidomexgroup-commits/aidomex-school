@@ -39,10 +39,14 @@ async function confirmEmail(email: string, ip?: string) {
   const res = await call(null, "POST", "/auth/otp/verify", { email, code, fullName: "New Person" }, ip);
   return { token: res.json.token, id: res.json.user.id, email };
 }
+async function twoStep(p: any) {
+  const { secret } = (await call(p, "POST", "/mfa/enroll")).json;
+  expect((await call(p, "POST", "/mfa/verify", { code: await totp(secret, Math.floor(Date.now() / 30000)) })).status).toBe(200);
+}
 async function platformStaff(id: string, role: string) {
   await q("INSERT INTO platform_users (id,email,password_hash,full_name,mfa_secret,mfa_enabled) VALUES (?,?,'!passwordless',?,?,1)", id, `${id}@test.local`, id, SECRET);
   await q("INSERT INTO platform_staff (user_id,role,granted_by,granted_at) VALUES (?,?,'test','2026-01-01')", id, role);
-  const { token } = await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, {});
+  const { token } = await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, { mfa: "totp" });
   const res = await workerFetch(env, "http://localhost/api/command/session", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ code: await totp(SECRET, Math.floor(Date.now() / 30000)) }),
@@ -65,6 +69,9 @@ describe("a school", () => {
     const made = await call(p, "POST", "/auth/school/register", { schoolName: "Green Hill Primary", legalAcceptance: SCHOOL });
     expect(made.status, made.text).toBe(201);
     const own = { token: made.json.token, slug: made.json.tenant.slug };
+    // The new owner sets up two-step first, in the same browser.
+    expect((await call(own, "GET", "/access/menu")).json).toMatchObject({ role: null, reason: "two_step_required" });
+    await twoStep(own);
     expect((await call(own, "GET", "/access/menu")).json.role).toBe("owner");
     expect((await call(own, "POST", "/students", { firstName: "First", lastName: "Child" })).status).toBe(201);
     expect((await call(null, "GET", `/public/schools/${own.slug}`)).status).toBe(404);
@@ -74,7 +81,7 @@ describe("a school", () => {
   });
 
   it("needs a confirmed address and the legal documents", async () => {
-    const { token } = await createSession(env, { id: A.userId, email: A.email, fullName: "x", isPlatformAdmin: false }, {});
+    const { token } = await createSession(env, { id: A.userId, email: A.email, fullName: "x", isPlatformAdmin: false }, { mfa: "totp" });
     await q("DELETE FROM memberships WHERE user_id=?", A.userId);
     expect((await call({ token }, "POST", "/auth/school/register", { schoolName: "Second One", legalAcceptance: USER })).json.code).toBe("LEGAL_ACCEPTANCE_REQUIRED");
     expect((await call({ token }, "POST", "/auth/school/register", { schoolName: "Second One", legalAcceptance: SCHOOL })).json.code).toBe("email_not_confirmed");
@@ -184,6 +191,7 @@ describe("replies", () => {
     expect((await call(null, "POST", "/auth/login", { email: body.email, password: body.password })).status).toBe(401);
     expect(flags()).toEqual(["email_not_confirmed"]);
     const p = await confirmEmail(body.email);
+    await twoStep(p);
     expect((await call({ token: p.token, slug: "oldrouteschool" }, "GET", "/access/menu")).json.role).toBe("owner");
   });
 });

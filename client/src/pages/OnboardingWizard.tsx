@@ -51,7 +51,7 @@ const FIELDS: Record<string, Field[]> = {
   finance: [
     { key: "currency", label: "Currency", type: "select", options: ["UGX", "KES", "TZS", "USD", "EUR", "GBP"] },
     { key: "feePolicy", label: "Fee policy", type: "select", options: ["Termly", "Monthly", "Annual", "Instalments"] },
-    { key: "paymentChannels", label: "Payment channels", placeholder: "Mobile money, Bank, Card, Cash" },
+    { key: "paymentChannels", label: "How families pay the school", placeholder: "Cash at the school office" },
   ],
   hr: [
     { key: "employmentTypes", label: "Employment types", placeholder: "Permanent, Contract, Part-time" },

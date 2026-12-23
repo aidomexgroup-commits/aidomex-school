@@ -5,6 +5,8 @@ import { classScope } from "../lib/access";
 import { audit } from "../lib/audit";
 import { all, first, newId, now, run } from "../lib/db";
 import { auditGrantRefused, canGrantRole } from "../lib/grants";
+import { removeTwoStep } from "../lib/mfa";
+import { changeWithAudit } from "../lib/platform";
 import { endMembership, joinSchool, pauseParent, restoreMembership } from "../lib/memberships";
 
 /**
@@ -84,27 +86,30 @@ app.get("/students", async (c) => {
 });
 
 /** Reasons why this account cannot be connected to a child now. */
-async function refuseParent(c: any, userId: string) {
+type No = { error: string; code: string; status: 403 | 404 | 409 };
+async function refuseParent(c: any, userId: string): Promise<No | null> {
   const tenantId = c.get("tenant")!.tenantId;
   const p = await first<any>(
     c.env.DB,
     "SELECT u.status, u.email, u.email_verified_at, m.role, m.status AS member FROM platform_users u LEFT JOIN memberships m ON m.user_id = u.id AND m.tenant_id = ? WHERE u.id = ?",
     [tenantId, userId],
   );
-  if (!p || p.status !== "active") return c.json({ error: "This account is closed or suspended.", code: "account_not_active" }, 409);
-  if (!p.email_verified_at) return c.json({ error: "This person has not confirmed their email address. Ask them to sign in once with an email code.", code: "email_not_confirmed" }, 409);
-  if (p.member === "suspended" || p.member === "revoked") return c.json({ error: "The school ended this person's access. Restore it under Members first.", code: "membership_suspended" }, 409);
-  if (p.role === "student") return c.json({ error: "This is a student account. A parent needs their own account.", code: "student_account" }, 409);
+  if (!p || p.status !== "active") return { error: "This account is closed or suspended.", code: "account_not_active", status: 409 };
+  if (!p.email_verified_at) return { error: "This person has not confirmed their email address. Ask them to sign in once with an email code.", code: "email_not_confirmed", status: 409 };
+  if (p.member === "suspended" || p.member === "revoked") return { error: "The school ended this person's access. Restore it under Members first.", code: "membership_suspended", status: 409 };
+  if (p.role === "student") return { error: "This is a student account. A parent needs their own account.", code: "student_account", status: 409 };
   if (userId === c.get("user")!.id) {
     const other = await first(
       c.env.DB,
       `SELECT 1 FROM memberships m JOIN platform_users u ON u.id = m.user_id WHERE m.tenant_id = ? AND m.user_id <> ? AND m.role IN ('owner','admin') AND m.status = 'active' AND u.status = 'active'`,
       [tenantId, userId],
     );
-    if (other) return c.json({ error: "Another administrator must decide about your own child.", code: "own_request" }, 403);
+    if (other) return { error: "Another administrator must decide about your own child.", code: "own_request", status: 403 };
   }
   return null;
 }
+
+const refusal = (c: any, { status, ...body }: No) => c.json(body, status);
 
 const requestDecision = z.discriminatedUnion("decision", [
   z.object({ decision: z.literal("approve"), studentId: z.string().min(1).max(100), reason }),
@@ -135,7 +140,7 @@ app.post("/requests/:id", async (c) => {
   }
 
   const refused = await refuseParent(c, req.user_id);
-  if (refused) return refused;
+  if (refused) return refusal(c, refused);
   // The child was checked against this school by the central reference check.
   const known = await first<any>(
     c.env.DB,
@@ -169,58 +174,111 @@ app.post("/requests/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Links that work, and older contacts whose email belongs to an account but was never approved. */
+/**
+ * The account a contact belongs to: the linked one, or for older contacts that
+ * were never decided, the one with the same email address.
+ */
+const LINK = `guardians g JOIN students s ON s.id = g.student_id AND s.tenant_id = g.tenant_id
+       JOIN platform_users u ON u.id = g.user_id OR (g.user_id IS NULL AND g.link_status = 'pending' AND u.email = lower(trim(g.email)))`;
+const LINK_LISTS: Record<string, string> = { waiting: "('pending')", approved: "('approved')", closed: "('rejected','revoked')", open: "('pending','approved')" };
+
+/** Links between parents and children, by status. Nothing is approved by looking at it. */
 app.get("/links", async (c) => {
   const q = (c.req.query("q") || "").trim().slice(0, 80);
-  const rows = await all<any>(
-    c.env.DB,
-    `SELECT g.id, g.full_name AS parentName, g.relationship, u.email, g.link_status AS status, g.link_decided_at AS decidedAt, g.link_reason AS reason, d.full_name AS decidedBy,
-            u.email_verified_at IS NOT NULL AS emailConfirmed, s.first_name || ' ' || s.last_name AS childName, s.admission_no AS admissionNo, cl.name AS className
-       FROM guardians g JOIN students s ON s.id = g.student_id AND s.tenant_id = g.tenant_id
-       JOIN platform_users u ON u.id = g.user_id OR (g.user_id IS NULL AND g.link_status = 'pending' AND u.email = lower(trim(g.email)))
-       LEFT JOIN platform_users d ON d.id = g.link_decided_by
-       LEFT JOIN classes cl ON cl.id = s.class_id AND cl.tenant_id = s.tenant_id
-      WHERE g.tenant_id = ?1 AND g.link_status IN ('pending','approved')
-        AND (?2 = '' OR instr(lower(g.full_name || ' ' || u.email || ' ' || s.first_name || ' ' || s.last_name || ' ' || COALESCE(s.admission_no, '')), lower(?2)))
-      ORDER BY g.link_status = 'approved', s.last_name, s.first_name LIMIT 200`,
-    [c.get("tenant")!.tenantId, q],
-  );
-  return c.json({ links: rows.map((r) => ({ ...r, emailConfirmed: !!r.emailConfirmed })) });
+  const list = c.req.query("status") || "open";
+  if (!Object.hasOwn(LINK_LISTS, list)) return c.json({ error: "unknown status" }, 400);
+  const tenantId = c.get("tenant")!.tenantId;
+  const [rows, counts, noAccount] = await Promise.all([
+    all<any>(
+      c.env.DB,
+      `SELECT g.id, g.full_name AS parentName, g.relationship, g.phone, u.full_name AS accountName, u.email, g.link_status AS status, g.link_decided_at AS decidedAt, g.link_reason AS reason, d.full_name AS decidedBy,
+              u.email_verified_at IS NOT NULL AS emailConfirmed, s.first_name || ' ' || s.last_name AS childName, s.admission_no AS admissionNo, s.status AS childStatus, cl.name AS className
+         FROM ${LINK} LEFT JOIN platform_users d ON d.id = g.link_decided_by
+         LEFT JOIN classes cl ON cl.id = s.class_id AND cl.tenant_id = s.tenant_id
+        WHERE g.tenant_id = ?1 AND g.link_status IN ${LINK_LISTS[list]}
+          AND (?2 = '' OR instr(lower(g.full_name || ' ' || u.email || ' ' || s.first_name || ' ' || s.last_name || ' ' || COALESCE(s.admission_no, '')), lower(?2)))
+        ORDER BY g.link_status = 'approved', s.last_name, s.first_name, g.id LIMIT 200`,
+      [tenantId, q],
+    ),
+    all<any>(c.env.DB, `SELECT g.link_status AS status, COUNT(*) AS n FROM ${LINK} WHERE g.tenant_id = ? GROUP BY g.link_status`, [tenantId]),
+    first<any>(c.env.DB, "SELECT COUNT(*) AS n FROM guardians g WHERE g.tenant_id = ? AND g.user_id IS NULL AND NOT EXISTS (SELECT 1 FROM platform_users u WHERE u.email = lower(trim(g.email)))", [tenantId]),
+  ]);
+  const of = (...statuses: string[]) => counts.filter((x) => statuses.includes(x.status)).reduce((sum, x) => sum + x.n, 0);
+  return c.json({
+    links: rows.map((r) => ({ ...r, emailConfirmed: !!r.emailConfirmed })),
+    // Contacts without an account are only names on a record. There is nothing to approve yet.
+    counts: { waiting: of("pending"), approved: of("approved"), closed: of("rejected", "revoked"), noAccount: noAccount?.n || 0 },
+  });
 });
 
-app.post("/links/:id", async (c) => {
-  const parsed = z.object({ action: z.enum(["approve", "remove"]), reason }).safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return badInput(c, parsed.error);
-  const d = parsed.data;
+/** Every decision about one link, oldest first. */
+app.get("/links/:id/history", async (c) => {
+  const tenantId = c.get("tenant")!.tenantId;
+  const id = c.req.param("id");
+  if (!(await first(c.env.DB, "SELECT id FROM guardians WHERE tenant_id = ? AND id = ?", [tenantId, id]))) return c.json({ error: "not found" }, 404);
+  const rows = await all<any>(
+    c.env.DB,
+    `SELECT a.action, a.created_at AS at, u.full_name AS by, json_extract(a.metadata_json, '$.reason') AS reason
+       FROM audit_logs a LEFT JOIN platform_users u ON u.id = a.actor_user_id
+      WHERE a.tenant_id = ? AND a.target_type = 'guardian' AND a.target_id = ? ORDER BY a.created_at, a.rowid LIMIT 200`,
+    [tenantId, id],
+  );
+  return c.json({ history: rows });
+});
+
+/** One explicit decision about one link. The change and its record are written together. */
+async function decideLink(c: any, id: string, action: "approve" | "remove", why: string, together = 1): Promise<No | null> {
   const tenant = c.get("tenant")!;
   const me = c.get("user")!.id;
   const link = await first<any>(
     c.env.DB,
     `SELECT g.id, g.link_status, u.id AS userId FROM guardians g
        LEFT JOIN platform_users u ON u.id = g.user_id OR (g.user_id IS NULL AND u.email = lower(trim(g.email))) WHERE g.tenant_id = ? AND g.id = ?`,
-    [tenant.tenantId, c.req.param("id")],
+    [tenant.tenantId, id],
   );
-  if (!link || !["pending", "approved"].includes(link.link_status) || !link.userId) return c.json({ error: "not found" }, 404);
-  const changed = () => c.json({ error: "Somebody already changed this link.", code: "already_decided" }, 409);
-  if (d.action === "approve") {
-    if (link.link_status !== "pending") return changed();
+  if (!link || !link.userId) return { error: "not found", code: "not_found", status: 404 };
+  const changed: No = { error: "Somebody already decided about this link.", code: "already_decided", status: 409 };
+  if (link.link_status !== "pending" && (action === "approve" || link.link_status !== "approved")) return changed;
+  if (action === "approve") {
     const refused = await refuseParent(c, link.userId);
     if (refused) return refused;
-    const joined = await joinSchool({ env: c.env, tenantId: tenant.tenantId, userId: link.userId, actorUserId: me, role: "parent", reason: d.reason });
-    if (!joined.ok) return changed();
+    const joined = await joinSchool({ env: c.env, tenantId: tenant.tenantId, userId: link.userId, actorUserId: me, role: "parent", reason: why });
+    if (!joined.ok) return changed;
   }
-  const to = d.action === "approve" ? "approved" : link.link_status === "pending" ? "rejected" : "revoked";
-  const res = await run(
-    c.env.DB,
-    "UPDATE guardians SET user_id = ?, link_status = ?, link_decided_by = ?, link_decided_at = ?, link_reason = ? WHERE tenant_id = ? AND id = ? AND link_status = ? AND (user_id IS NULL OR user_id = ?)",
-    [link.userId, to, me, now(), d.reason, tenant.tenantId, link.id, link.link_status, link.userId],
+  const to = action === "approve" ? "approved" : link.link_status === "pending" ? "rejected" : "revoked";
+  const done = await changeWithAudit(
+    c.env,
+    {
+      sql: "UPDATE guardians SET user_id = ?, link_status = ?, link_decided_by = ?, link_decided_at = ?, link_reason = ? WHERE tenant_id = ? AND id = ? AND link_status = ? AND (user_id IS NULL OR user_id = ?)",
+      params: [link.userId, to, me, now(), why, tenant.tenantId, link.id, link.link_status, link.userId],
+    },
+    { tenantId: tenant.tenantId, actorUserId: me, action: `parent_link.${to}`, targetType: "guardian", targetId: link.id, metadata: { reason: why, ...(together > 1 ? { decidedTogether: together } : {}) } },
   );
   // Without any child left, a parent has no reason to be inside the school.
   await pauseParent({ env: c.env, tenantId: tenant.tenantId, userId: link.userId, actorUserId: me });
-  if (!res.meta?.changes) return changed();
-  await audit(c.env, { tenantId: tenant.tenantId, actorUserId: me, action: `parent_link.${to}`, targetType: "guardian", targetId: link.id, metadata: { reason: d.reason } });
+  if (!done) return changed;
   if (to !== "rejected") await tell(c.env, link.userId, tenant.name, to === "approved" ? "parent_approved" : "parent_removed", `/schools/${tenant.slug}/login`);
-  return c.json({ ok: true });
+  return null;
+}
+
+/** Approves the links a person ticked. There is no "all": each id is sent, checked and recorded by itself. */
+app.post("/links/approve", async (c) => {
+  const parsed = z.object({ ids: z.array(z.string().min(1).max(100)).min(1).max(50), reason }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return badInput(c, parsed.error);
+  const ids = [...new Set(parsed.data.ids)];
+  const results = [];
+  for (const id of ids) {
+    const no = await decideLink(c, id, "approve", parsed.data.reason, ids.length);
+    results.push(no ? { id, ok: false, error: no.error, code: no.code } : { id, ok: true });
+  }
+  return c.json({ approved: results.filter((x) => x.ok).length, results });
+});
+
+app.post("/links/:id", async (c) => {
+  const parsed = z.object({ action: z.enum(["approve", "remove"]), reason }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return badInput(c, parsed.error);
+  const no = await decideLink(c, c.req.param("id"), parsed.data.action, parsed.data.reason);
+  return no ? refusal(c, no) : c.json({ ok: true });
 });
 
 // ---------- Members ----------
@@ -229,7 +287,7 @@ app.get("/members", async (c) => {
   const q = (c.req.query("q") || "").trim().slice(0, 80);
   const rows = await all<any>(
     c.env.DB,
-    `SELECT m.user_id AS id, u.full_name AS name, u.email, m.role, m.status, m.status_reason AS reason, m.status_changed_at AS changedAt, d.full_name AS changedBy,
+    `SELECT m.user_id AS id, u.full_name AS name, u.email, m.role, m.status, m.status_reason AS reason, m.status_changed_at AS changedAt, d.full_name AS changedBy, u.mfa_enabled AS twoStep,
             (SELECT COUNT(*) FROM guardians g WHERE g.tenant_id = m.tenant_id AND g.user_id = m.user_id AND g.link_status = 'approved') AS children,
             (SELECT COUNT(DISTINCT cs.class_id) FROM class_subjects cs WHERE cs.tenant_id = m.tenant_id AND cs.teacher_user_id = m.user_id) AS classes
        FROM memberships m JOIN platform_users u ON u.id = m.user_id LEFT JOIN platform_users d ON d.id = m.status_changed_by
@@ -237,7 +295,7 @@ app.get("/members", async (c) => {
       ORDER BY m.status = 'active', u.full_name LIMIT 200`,
     [c.get("tenant")!.tenantId, q],
   );
-  return c.json({ members: rows.map((m) => ({ ...m, you: m.id === c.get("user")!.id })) });
+  return c.json({ members: rows.map((m) => ({ ...m, twoStep: !!m.twoStep, you: m.id === c.get("user")!.id })) });
 });
 
 /** Nobody decides about themselves, or about somebody who holds more rights. */
@@ -281,6 +339,30 @@ app.post("/members/:userId/status", async (c) => {
   if (!(await endMembership({ ...act, status }))) return c.json({ error: "A school must keep at least one active administrator.", code: "last_admin" }, 409);
   await tell(c.env, member.user_id, tenant.name, status, "/support");
   return c.json({ ok: true, status });
+});
+
+/**
+ * For a member who lost both the phone and the recovery codes. Two-step protects
+ * the whole account, so a school may reset it only for somebody who belongs to
+ * no other school and is not platform staff. Support helps the others.
+ */
+app.post("/members/:userId/reset-two-step", async (c) => {
+  const parsed = z.object({ reason }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return badInput(c, parsed.error);
+  const tenantId = c.get("tenant")!.tenantId;
+  const userId = c.req.param("userId");
+  if (userId === c.get("user")!.id) return c.json({ error: "Use a recovery code, or ask another administrator.", code: "own_access" }, 403);
+  const found = await findMember(c);
+  if (found.error) return found.error;
+  const elsewhere = await first(
+    c.env.DB,
+    `SELECT 1 AS x FROM memberships WHERE user_id = ?1 AND tenant_id <> ?2 AND status <> 'revoked'
+     UNION ALL SELECT 1 FROM platform_staff WHERE user_id = ?1 AND status <> 'removed'`,
+    [userId, tenantId],
+  );
+  if (elsewhere) return c.json({ error: "This account is also used outside your school. Ask them to contact BigSchools support.", code: "used_elsewhere" }, 409);
+  const done = await removeTwoStep(c.env, { userId, actorUserId: c.get("user")!.id, tenantId, action: "mfa.reset_by_school", reason: parsed.data.reason });
+  return done ? c.json({ ok: true }) : c.json({ error: "Two-step sign-in is off for this person.", code: "not_enabled" }, 409);
 });
 
 app.get("/members/:userId/classes", async (c) => {

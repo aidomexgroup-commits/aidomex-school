@@ -28,7 +28,7 @@ async function call(who: any, method: string, path: string, body?: any, ip = "10
 async function staff(id: string, role: string) {
   await q("INSERT INTO platform_users (id,email,password_hash,full_name,mfa_secret,mfa_enabled) VALUES (?,?,'!passwordless',?,?,1)", id, `${id}@test.local`, `Agent ${id}`, SECRET);
   await q("INSERT INTO platform_staff (user_id,role,granted_by,granted_at) VALUES (?,?,'test','2026-01-01')", id, role);
-  const { token } = await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, {});
+  const { token } = await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, { mfa: "totp" });
   const res = await call({ token }, "POST", "/command/session", { code: await totp(SECRET, Math.floor(Date.now() / 30000)) });
   expect(res.status, res.text).toBe(200);
   return { userId: id, token, cookie: res.headers.get("set-cookie")!.split(";")[0] };

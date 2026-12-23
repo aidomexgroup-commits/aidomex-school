@@ -159,16 +159,17 @@ ${list("public")}
 const plausible = {
   status: "approved", action: "approve", decision: "approved", reason: "a written reason", title: "Changed", name: "Changed", firstName: "Changed", lastName: "Changed",
   fullName: "Changed", body: "Changed", amount: 1, marks: 1, grade: "A", score: 1, date: "2026-12-02", category: "x", records: [], caption: "Changed", role: "owner", tenantId: "x", permissions: ["*"],
+  receivedOn: "2026-12-01", key: "7b0c9f0e-3b7e-4d0a-9d55-0d6f1c2a3b4c",
 };
 const references = (p: string, n: number) => ({
-  studentId: `${p}_kid${n}`, classId: `${p}_c${n}`, assessmentId: `${p}_as${n}`, courseId: `${p}_co${n}`, assignmentId: `${p}_hw${n}`, invoiceId: `${p}_inv${n}`, staffId: `${p}_stf${n}`, reportCardId: `${p}_rc${n}`,
+  studentId: `${p}_kid${n}`, classId: `${p}_c${n}`, assessmentId: `${p}_as${n}`, courseId: `${p}_co${n}`, assignmentId: `${p}_hw${n}`, invoiceId: `${p}_inv${n}`, staffId: `${p}_stf${n}`, reportCardId: `${p}_rc${n}`, ids: [`${p}_g${n}`],
 });
 
 /** Calls every route with these ids in the address, the query and the body. */
 async function attack(token: string, p: string, n: number, leak: RegExp) {
   const found: string[] = [];
   const refs = references(p, n);
-  const query = `?${new URLSearchParams({ ...refs, date: "2026-12-01", child: refs.studentId, tenantId: B.tenantId, role: "owner" })}`;
+  const query = `?${new URLSearchParams({ ...refs, ids: "", date: "2026-12-01", child: refs.studentId, tenantId: B.tenantId, role: "owner" })}`;
   for (const [key] of routes("permission", "member", "session")) {
     if (key === "POST /api/auth/school/register") continue;
     for (const id of key.includes(":") ? KINDS.map((k) => `${p}_${k}${n}`) : [""]) {

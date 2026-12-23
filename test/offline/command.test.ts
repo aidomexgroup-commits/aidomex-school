@@ -30,7 +30,7 @@ async function call(who: { token?: string; cookie?: string; slug?: string } | nu
 const code = (offset = 0) => totp(SECRET, Math.floor(Date.now() / 30000) + offset);
 
 async function signedIn(id: string) {
-  return (await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, {})).token;
+  return (await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, { mfa: "totp" })).token;
 }
 async function staff(id: string, role: string): Promise<Person> {
   await q("INSERT INTO platform_users (id,email,password_hash,full_name,mfa_secret,mfa_enabled) VALUES (?,?,'!passwordless',?,?,1)", id, `${id}@test.local`, id, SECRET);
@@ -217,7 +217,7 @@ describe("pages", () => {
     const files = fs.readdirSync("client/src", { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f) && !f.startsWith("command"));
     expect(files.filter((f) => f !== "App.tsx" && fs.readFileSync(`client/src/${f}`, "utf8").includes("/command"))).toEqual([]);
     expect(fs.readFileSync("src/lib/menu.ts", "utf8")).not.toContain("/command");
-    for (const f of ["wrangler.jsonc", "wrangler.staging.jsonc"]) expect(fs.readFileSync(f, "utf8")).toContain('"run_worker_first": ["/command", "/command/*"]');
+    for (const f of ["wrangler.jsonc", "wrangler.staging.jsonc"]) expect(fs.readFileSync(f, "utf8")).toMatch(/"run_worker_first": \[.*"\/command", "\/command\/\*"\]/);
   });
 });
 

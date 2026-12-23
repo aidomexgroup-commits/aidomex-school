@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { beforeEach, describe, expect, it } from "vitest";
-import { addTeacher, count, createTestEnv, provisionSchool, workerFetch } from "./harness";
+import { totp } from "../../src/lib/totp";
+import { addTeacher, count, createTestEnv, provisionSchool, TEST_SECRET, workerFetch } from "./harness";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 let env: any, db: any, A: any, B: any, mails: any[];
@@ -17,6 +18,13 @@ async function call(token: string | null, slug: string | null, method: string, p
   let json: any = text;
   try { json = JSON.parse(text); } catch { /* not json */ }
   return { status: res.status, json, text };
+}
+
+/** Gives the code from the app, as an owner has to after the first step. */
+async function second(first: any) {
+  expect(first.json).toMatchObject({ mfaRequired: true });
+  await q("UPDATE platform_users SET mfa_last_step=NULL");
+  return call(null, null, "POST", "/auth/mfa/verify", { challenge: first.json.challenge, code: await totp(TEST_SECRET, Math.floor(Date.now() / 30000)) });
 }
 
 async function codeSignIn(email: string, tenantSlug?: string) {
@@ -36,11 +44,11 @@ beforeEach(async () => {
 
 describe("sign-in at a school", () => {
   it("attaches the school only for a member, with a password or a code", async () => {
-    const own = await call(null, null, "POST", "/auth/login", { email: A.email, password: A.password, tenantSlug: "alpha" });
+    const own = await second(await call(null, null, "POST", "/auth/login", { email: A.email, password: A.password, tenantSlug: "alpha" }));
     expect(own.json.tenantSlug).toBe("alpha");
     for (const other of [
-      await call(null, null, "POST", "/auth/login", { email: A.email, password: A.password, tenantSlug: "beta" }),
-      await codeSignIn(A.email, "beta"),
+      await second(await call(null, null, "POST", "/auth/login", { email: A.email, password: A.password, tenantSlug: "beta" })),
+      await second(await codeSignIn(A.email, "beta")),
     ]) {
       expect(other.status).toBe(200);
       expect(other.json.tenantSlug).toBeNull();

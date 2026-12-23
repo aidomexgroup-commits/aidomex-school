@@ -10,6 +10,8 @@ import { audit } from "../lib/audit";
 import { sendOtpEmail, sendPasswordResetEmail, EmailDeliveryError, classifyResendFailure } from "../lib/email";
 import { provisionSchoolEmail } from "../lib/school-email";
 import { createSession, revokeSession, SESSION_TTL_SECONDS } from "../lib/session";
+import { cancelChallenges, checkSecondStep, consumeChallenge, refuseSecondStep, startChallenge, tellAboutTwoStep, tryChallenge, type SecondStep } from "../lib/mfa";
+import { openCommandSession } from "../lib/platform";
 import {
   OTP_MAX_ATTEMPTS,
   OTP_REQUESTS_PER_HOUR,
@@ -200,7 +202,7 @@ app.post("/login", async (c) => {
 
   const user = await first<any>(
     c.env.DB,
-    "SELECT id, email, password_hash, full_name, status FROM platform_users WHERE lower(email) = ?",
+    "SELECT id, email, password_hash, full_name, status, mfa_enabled FROM platform_users WHERE lower(email) = ?",
     [email],
   );
 
@@ -215,51 +217,89 @@ app.post("/login", async (c) => {
     return c.json({ error: ACCOUNT_UNAVAILABLE_MESSAGE, code: "account_unavailable" }, 403);
   }
 
-  // A requested school counts only with an active membership in it. Otherwise the
-  // person is still signed in, but attached to no school.
-  const membership = await first<any>(
-    c.env.DB,
-    `SELECT t.slug FROM memberships m
-       JOIN tenants t ON t.id = m.tenant_id
+  c.header("Cache-Control", "no-store");
+  if (user.mfa_enabled) return c.json(await startChallenge(c.env, user.id, "password", tenantSlug || null));
+  const { sid: _sid, membership: _membership, ...signedIn } = await finishSignIn(c, user, tenantSlug || null, null, "password_sign_in");
+  return c.json(signedIn);
+});
+
+/** The person's own active school. A requested school counts only with a membership in it. */
+async function schoolFor(db: D1Database, userId: string, slug: string | null) {
+  return first<any>(
+    db,
+    `SELECT m.role, t.id AS tenant_id, t.slug, t.name
+       FROM memberships m JOIN tenants t ON t.id = m.tenant_id
       WHERE m.user_id = ? AND m.status = 'active' AND t.status NOT IN ('suspended','cancelled')
         AND (? IS NULL OR t.slug = ?)
       ORDER BY m.created_at LIMIT 1`,
-    [user.id, tenantSlug || null, tenantSlug || null],
+    [userId, slug, slug],
   );
-  const tenantSlugFinal: string | null = membership?.slug || null;
+}
 
+/**
+ * The only place where a sign-in becomes a session. Callers have checked every
+ * step: `mfa` must be set for an account with two-step sign-in. Without a
+ * membership the person is signed in, but attached to no school.
+ */
+async function finishSignIn(c: any, user: { id: string; email: string; full_name: string; mfa_enabled?: number }, slug: string | null, mfa: SecondStep | null, event: string) {
+  if (user.mfa_enabled && !mfa) throw new Error("the second step is missing");
+  const membership = await schoolFor(c.env.DB, user.id, slug);
   const session = await createSession(
     c.env,
-    {
-      id: user.id,
-      email: user.email,
-      fullName: user.full_name,
-      isPlatformAdmin: false,
-    },
-    { tenantSlug: tenantSlugFinal, request: c.req.raw },
+    { id: user.id, email: user.email, fullName: user.full_name, isPlatformAdmin: false },
+    { tenantSlug: membership?.slug || null, request: c.req.raw, mfa },
   );
-  await run(c.env.DB, "UPDATE platform_users SET last_login_at = ? WHERE id = ?", [
-    new Date().toISOString(),
-    user.id,
-  ]);
-  await recordAuthEvent(c.env.DB, {
-    event: "password_sign_in",
-    userId: user.id,
-    emailHash: await hashIdentifier(otpSecret(c.env), "email", email),
-  });
-
-  c.header("Cache-Control", "no-store");
-  return c.json({
+  await run(c.env.DB, "UPDATE platform_users SET last_login_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
+  await recordAuthEvent(c.env.DB, { event, userId: user.id, emailHash: await hashIdentifier(otpSecret(c.env), "email", user.email) });
+  return {
+    sid: session.sid,
     token: session.token,
     expiresAt: session.expiresAt,
     expiresInSeconds: SESSION_TTL_SECONDS,
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.full_name,
-    },
-    tenantSlug: tenantSlugFinal,
+    user: { id: user.id, email: user.email, name: user.full_name },
+    tenantSlug: (membership?.slug || null) as string | null,
+    membership: membership ? { tenantId: membership.tenant_id, slug: membership.slug, name: membership.name, role: membership.role } : null,
+  };
+}
+
+const secondStepSchema = z.object({
+  challenge: z.string().min(20).max(200),
+  code: z.string().max(20).optional(),
+  recoveryCode: z.string().max(40).optional(),
+  /** Asked for by the staff sign-in page: open the command center with the same code. */
+  command: z.boolean().optional(),
+});
+
+/** Second step of a sign-in: a code from the app, or a recovery code. */
+app.post("/mfa/verify", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = secondStepSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success || (!parsed.data.code && !parsed.data.recoveryCode)) return c.json({ error: "invalid input" }, 400);
+  const ipHash = await hashIdentifier(otpSecret(c.env), "ip", clientIp(c.req.raw));
+  const fromHere = await rateLimit(c.env.DB, `mfa:ip:${ipHash}`, 100, 10 * 60 * 1000);
+  if (!fromHere.allowed) return retryAfter(c, fromHere.retryAfterSeconds, "too many attempts");
+
+  const again = () => c.json({ error: "This sign-in took too long or had too many wrong codes. Please sign in again.", code: "sign_in_again" }, 401);
+  const challenge = await tryChallenge(c.env, parsed.data.challenge);
+  if (!challenge) return again();
+  const user = await first<any>(c.env.DB, "SELECT id, email, full_name, status, mfa_enabled FROM platform_users WHERE id = ?", [challenge.userId]);
+  if (!user || user.status !== "active" || !user.mfa_enabled) return again();
+  const checked = await checkSecondStep(c.env, user.id, parsed.data);
+  if (!checked.ok) return refuseSecondStep(c, checked);
+  // Single use: of two requests with two right codes, one signs in.
+  if (!(await consumeChallenge(c.env, challenge.id))) return again();
+
+  const { sid, ...signedIn } = await finishSignIn(c, user, challenge.tenantSlug, checked.method, "mfa_verified");
+  await audit(c.env, {
+    tenantId: signedIn.membership?.tenantId || null, actorUserId: user.id, action: "auth.two_step_sign_in", targetType: "platform_user", targetId: user.id, metadata: { method: checked.method },
   });
+  if (checked.method === "recovery") await tellAboutTwoStep(c.env, user.id, "recovery_code_used");
+  // A recovery code opens the school pages, never the command center.
+  if (parsed.data.command && checked.method === "totp" && (await first(c.env.DB, "SELECT 1 AS x FROM platform_staff WHERE user_id = ? AND status = 'active'", [user.id]))) {
+    await openCommandSession(c, user.id, sid);
+    await audit(c.env, { actorUserId: user.id, action: "command.signed_in", targetType: "platform_user", targetId: user.id });
+  }
+  return c.json(signedIn);
 });
 
 // ---------------------------------------------------------------------------
@@ -311,7 +351,7 @@ app.post("/forgot-password", async (c) => {
   await afterReply(c, async () => {
     const user = await first<any>(
       c.env.DB,
-      "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
+      "SELECT id, email, full_name, status, mfa_enabled FROM platform_users WHERE lower(email) = ?",
       [email],
     );
     if (!user || (user.status && user.status !== "active")) return;
@@ -416,6 +456,8 @@ app.post("/reset-password", async (c) => {
     now,
     row.user_id,
   ]);
+  // A sign-in that was begun with the old password cannot be finished. Two-step stays on.
+  await cancelChallenges(c.env.DB, row.user_id);
   await recordAuthEvent(c.env.DB, { event: "password_reset_completed", userId: row.user_id, ipHash });
   await audit(c.env, {
     tenantId: null,
@@ -695,7 +737,7 @@ app.post("/otp/verify", async (c) => {
   const now = new Date().toISOString();
   let user = await first<any>(
     c.env.DB,
-    "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
+    "SELECT id, email, full_name, status, mfa_enabled FROM platform_users WHERE lower(email) = ?",
     [email],
   );
   let isNewUser = false;
@@ -706,9 +748,9 @@ app.post("/otp/verify", async (c) => {
     try {
       await run(
         c.env.DB,
-        `INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin, email_verified_at, last_login_at)
-         VALUES (?,?,?,?,0,?,?)`,
-        [userId, email, UNUSABLE_PASSWORD_HASH, fullName, now, now],
+        `INSERT INTO platform_users (id, email, password_hash, full_name, is_platform_admin, email_verified_at)
+         VALUES (?,?,?,?,0,?)`,
+        [userId, email, UNUSABLE_PASSWORD_HASH, fullName, now],
       );
       user = { id: userId, email, full_name: fullName, is_platform_admin: 0 };
       isNewUser = true;
@@ -716,7 +758,7 @@ app.post("/otp/verify", async (c) => {
       // A concurrent first sign-in won the insert; use that account.
       user = await first<any>(
         c.env.DB,
-        "SELECT id, email, full_name, status FROM platform_users WHERE lower(email) = ?",
+        "SELECT id, email, full_name, status, mfa_enabled FROM platform_users WHERE lower(email) = ?",
         [email],
       );
       if (!user) return c.json({ error: "unable to create account" }, 500);
@@ -726,72 +768,23 @@ app.post("/otp/verify", async (c) => {
   } else {
     await run(
       c.env.DB,
-      "UPDATE platform_users SET email_verified_at = COALESCE(email_verified_at, ?), last_login_at = ? WHERE id = ?",
-      [now, now, user.id],
+      "UPDATE platform_users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?",
+      [now, user.id],
     );
   }
 
-  // Resolve the tenant exactly like password sign-in, but never trust a slug the
-  // user holds no active membership for.
-  let membership: any = null;
-  if (parsed.data.tenantSlug) {
-    membership = await first<any>(
-      c.env.DB,
-      `SELECT m.role, t.id AS tenant_id, t.slug, t.name
-         FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-        WHERE m.user_id = ? AND m.status = 'active' AND t.slug = ? AND t.status NOT IN ('suspended','cancelled')`,
-      [user.id, parsed.data.tenantSlug],
-    );
-    // Without a membership the person is signed in but attached to no school,
-    // the same as with a password. The browser explains and offers a request.
-  } else {
-    membership = await first<any>(
-      c.env.DB,
-      `SELECT m.role, t.id AS tenant_id, t.slug, t.name
-         FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-        WHERE m.user_id = ? AND m.status = 'active' AND t.status NOT IN ('suspended','cancelled')
-        ORDER BY m.created_at LIMIT 1`,
-      [user.id],
-    );
-  }
-
-  const session = await createSession(
-    c.env,
-    {
-      id: user.id,
-      email: user.email,
-      fullName: user.full_name,
-      isPlatformAdmin: false,
-    },
-    { tenantSlug: membership?.slug || null, request: c.req.raw },
-  );
-
-  await recordAuthEvent(c.env.DB, { event: "otp_verified", userId: user.id, emailHash, ipHash });
+  c.header("Cache-Control", "no-store");
+  if (user.mfa_enabled) return c.json(await startChallenge(c.env, user.id, "email_code", parsed.data.tenantSlug || null));
+  const { sid: _sid, ...signedIn } = await finishSignIn(c, user, parsed.data.tenantSlug || null, null, "otp_verified");
   await audit(c.env, {
-    tenantId: membership?.tenant_id || null,
+    tenantId: signedIn.membership?.tenantId || null,
     actorUserId: user.id,
     action: "auth.otp_sign_in",
     targetType: "platform_user",
     targetId: user.id,
-    metadata: { isNewUser, tenant: membership?.slug || null },
+    metadata: { isNewUser, tenant: signedIn.tenantSlug },
   });
-
-  c.header("Cache-Control", "no-store");
-  return c.json({
-    token: session.token,
-    expiresAt: session.expiresAt,
-    expiresInSeconds: SESSION_TTL_SECONDS,
-    isNewUser,
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.full_name,
-    },
-    tenantSlug: membership?.slug || null,
-    membership: membership
-      ? { tenantId: membership.tenant_id, slug: membership.slug, name: membership.name, role: membership.role }
-      : null,
-  });
+  return c.json({ ...signedIn, isNewUser });
 });
 
 /** Revokes the current session server-side; the token stops working immediately. */
@@ -923,7 +916,7 @@ app.post("/invitation/accept", async (c) => {
   const session = await createSession(
     c.env,
     { id: user.id, email: user.email, fullName: user.fullName, isPlatformAdmin: user.isPlatformAdmin },
-    { tenantSlug: tenant.slug, request: c.req.raw },
+    { tenantSlug: tenant.slug, request: c.req.raw, mfa: c.get("mfaMethod") },
   );
 
   c.header("Cache-Control", "no-store");
@@ -1091,7 +1084,7 @@ app.post("/school/register", async (c) => {
   const session = await createSession(
     c.env,
     { id: user.id, email: user.email, fullName: user.fullName, isPlatformAdmin: user.isPlatformAdmin },
-    { tenantSlug: slug, request: c.req.raw },
+    { tenantSlug: slug, request: c.req.raw, mfa: c.get("mfaMethod") },
   );
 
   c.header("Cache-Control", "no-store");

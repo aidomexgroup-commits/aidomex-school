@@ -263,9 +263,9 @@ export class SyncEngine {
       if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
         await this.store.markDeviceRevoked();
         await this.store.setSyncState("last_sync_status", "revoked");
-        await this.store.setSyncState("last_sync_error", "This device was revoked by your school. Sign in online again.");
+        await this.store.setSyncState("last_sync_error", "This device was signed out. Sign in online again. Your records on it are kept.");
         this.setPhase("revoked");
-        return { ok: false, phase: "revoked", error: "This device was revoked by your school." };
+        return { ok: false, phase: "revoked", error: "This device was signed out. Sign in online again. Your records on it are kept." };
       }
       const offline = error?.code === "NETWORK";
       const phase: SyncPhase = offline ? "offline" : "sync_failed";

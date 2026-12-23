@@ -28,7 +28,7 @@ async function call(who: any, method: string, path: string, body?: any) {
 async function staff(id: string, role: string) {
   await q("INSERT INTO platform_users (id,email,password_hash,full_name,mfa_secret,mfa_enabled) VALUES (?,?,'!passwordless',?,?,1)", id, `${id}@test.local`, `Agent ${id}`, SECRET);
   await q("INSERT INTO platform_staff (user_id,role,granted_by,granted_at) VALUES (?,?,'test','2026-01-01')", id, role);
-  const { token } = await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, {});
+  const { token } = await createSession(env, { id, email: `${id}@test.local`, fullName: id, isPlatformAdmin: false }, { mfa: "totp" });
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
   const res = await workerFetch(env, "http://localhost/api/command/session", { method: "POST", headers, body: JSON.stringify({ code: await totp(SECRET, Math.floor(Date.now() / 30000)) }) });
   expect(res.status).toBe(200);
@@ -39,7 +39,7 @@ const user = (by: any, id: string, action: string, reason = why) => call(by, "PO
 const school = (by: any, id: string, action: string, reason = why) => call(by, "POST", `/command/schools/${id}/actions`, { action, reason });
 const keyOf = (n = notices.at(-1)) => n.path.split("#")[1];
 const appeal = (key: string, message = "I did not do this, please look again") => call(null, "POST", "/public/appeals", { key, message });
-const signIn = async (p: any) => ({ ...p, token: (await createSession(env, { id: p.userId, email: p.email, fullName: "x", isPlatformAdmin: false }, {})).token });
+const signIn = async (p: any) => ({ ...p, token: (await createSession(env, { id: p.userId, email: p.email, fullName: "x", isPlatformAdmin: false }, { mfa: "totp" })).token });
 
 beforeEach(async () => {
   const t = await createTestEnv();

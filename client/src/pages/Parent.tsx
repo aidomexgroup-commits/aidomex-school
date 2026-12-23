@@ -1,3 +1,4 @@
+import { ReceiptRow } from "./Payments";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import Badge from "../components/ui/Badge";
@@ -9,7 +10,6 @@ const ATTENDANCE: Record<string, { label: string; tone: "success" | "danger" | "
   present: { label: "Present", tone: "success" }, absent: { label: "Absent", tone: "danger" }, late: { label: "Late", tone: "warning" }, excused: { label: "Excused", tone: "neutral" },
 };
 const INVOICE: Record<string, string> = { issued: "To pay", partially_paid: "Partly paid", paid: "Paid", overdue: "Overdue", cancelled: "Cancelled" };
-const CHANNEL: Record<string, string> = { mtn_momo: "MTN MoMo", airtel_money: "Airtel Money", card: "Card", bank: "Bank", manual: "School office" };
 const full = (k: any) => `${k.first_name} ${k.last_name}`;
 const Mark = ({ status }: { status: string }) => <Badge tone={ATTENDANCE[status]?.tone || "neutral"}>{ATTENDANCE[status]?.label || status}</Badge>;
 
@@ -190,7 +190,7 @@ export function ParentReceipts() {
     <div className="space-y-5">
       <PageTitle title="Receipts">Payments the school has received for your children.</PageTitle>
       <Loaded from={from} empty={!list.length && "There are no receipts."}>
-        <Card className="px-4 text-sm"><ul className="divide-y divide-border">{list.map((r) => <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-3"><span><span className="block font-medium text-text">{r.receiptNo}</span><span className="text-text-muted">{r.firstName} {r.lastName}, invoice {r.reference}</span></span><span className="sm:text-right"><span className="block font-medium text-text">{money(r.amount, r.currency)}</span><span className="text-text-muted">{[CHANNEL[r.channel] || r.channel, showDay(r.issuedAt)].join(", ")}</span></span></li>)}</ul></Card>
+        <Card className="px-4 text-sm"><ul className="divide-y divide-border">{list.map((r) => <ReceiptRow key={r.id} r={r} to={`/parent/receipts/${r.id}`} />)}</ul></Card>
       </Loaded>
     </div>
   );

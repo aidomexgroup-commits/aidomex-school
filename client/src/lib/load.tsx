@@ -32,10 +32,10 @@ export function useSave() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const save = async (path: string, method: string, body: object | undefined, done: string): Promise<any | null> => {
+  const save = async (path: string, method: string, body: object | undefined, done: string, onError?: (e: any) => void): Promise<any | null> => {
     setBusy(true); setNotice(""); setError("");
     try { const r = await api(path, { method, body: body && JSON.stringify(body) }); setNotice(done); return r ?? {}; }
-    catch (e) { setError(friendlyError(e)); return null; }
+    catch (e) { setError(friendlyError(e)); onError?.(e); return null; }
     finally { setBusy(false); }
   };
   const messages = (

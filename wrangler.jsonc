@@ -12,8 +12,9 @@
     "directory": "./client/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    // The Worker checks these pages before any file is sent.
-    "run_worker_first": ["/command", "/command/*"]
+    // These addresses go to the Worker. With a list here, every other address gets only
+    // static files: without "/api/*" no request to the API would arrive.
+    "run_worker_first": ["/api/*", "/sitemap.xml", "/schools/*", "/command", "/command/*"]
   },
   // Cloudflare manages the DNS record and certificate for these hostnames.
   "routes": [

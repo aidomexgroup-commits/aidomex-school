@@ -37,7 +37,8 @@ export function buildSql(rawEmail, { recover = false } = {}) {
   // The account may have been made earlier by somebody who knew the address, so
   // its password, two-step secret and sessions are cleared.
   const clean = (when) => [
-    `UPDATE platform_users SET password_hash = '!passwordless', mfa_secret = NULL, mfa_enabled = 0, mfa_last_step = NULL WHERE lower(email) = '${email}' AND ${when}`,
+    `UPDATE platform_users SET password_hash = '!passwordless', mfa_secret = NULL, mfa_pending_secret = NULL, mfa_enabled = 0, mfa_last_step = NULL WHERE lower(email) = '${email}' AND ${when}`,
+    `DELETE FROM mfa_recovery_codes WHERE user_id = ${user} AND ${when}`,
     `UPDATE auth_sessions SET revoked_at = '${ts}' WHERE user_id = ${user} AND revoked_at IS NULL AND ${when}`,
     `UPDATE password_reset_tokens SET used_at = '${ts}' WHERE user_id = ${user} AND used_at IS NULL AND ${when}`,
   ];

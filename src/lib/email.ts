@@ -285,6 +285,23 @@ export async function sendAccessUpdate(env: Env, opts: { to: string; kind: strin
   return deliver(env, { to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: heading, html: buildLayout({ heading, bodyHtml, preheader: heading }), text: `${heading}\n\n${body}\n\n${opts.url}` });
 }
 
+const SECURITY_TEXT: Record<string, [heading: string, body: string]> = {
+  two_step_on: ["Two-step sign-in is on", "Two-step sign-in was turned on for your account. All other browsers were signed out."],
+  two_step_off: ["Two-step sign-in is off", "Two-step sign-in was turned off for your account."],
+  two_step_replaced: ["Your authenticator app was changed", "Two-step sign-in of your account now uses another authenticator app. All other browsers were signed out."],
+  two_step_reset: ["Your two-step sign-in was reset", "An administrator reset two-step sign-in for your account and signed it out everywhere. Sign in again and set it up with your new phone."],
+  recovery_code_used: ["A recovery code was used", "Somebody signed in to your account with one of your recovery codes."],
+  recovery_codes_new: ["New recovery codes were made", "New recovery codes were made for your account. The old ones no longer work."],
+};
+/** Says what changed about signing in. It never holds a code or a key. */
+export async function sendSecurityNotice(env: Env, opts: { to: string; kind: string; url: string }): Promise<EmailResult> {
+  const [heading, text] = SECURITY_TEXT[opts.kind];
+  const body = `${text} If this was not you, change your password now and contact support.`;
+  const bodyHtml = `<p style="margin:0 0 20px 0">${escapeHtml(body)}</p>
+        <p style="margin:0 0 20px 0"><a href="${escapeHtml(opts.url)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">Get help</a></p>`;
+  return deliver(env, { to: opts.to, from: EMAIL_FROM_NO_REPLY, subject: heading, html: buildLayout({ heading, bodyHtml, preheader: heading }), text: `${heading}\n\n${body}\n\n${opts.url}` });
+}
+
 const MEASURE_TEXT: Record<string, [name: string, unit: string]> = {
   lcp: ["Pages show their main content slowly", "ms"], inp: ["Pages react slowly", "ms"], errors: ["Many people meet errors", "%"], api: ["Many requests fail", "%"],
 };

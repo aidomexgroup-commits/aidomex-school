@@ -45,6 +45,8 @@ export type AuthUser = {
   isPlatformAdmin: boolean;
   /** Read only, decided by platform staff. */
   limited: boolean;
+  /** Two-step sign-in is on. A session without the second step is never accepted then. */
+  twoStep: boolean;
 };
 
 export type Membership = {
@@ -61,6 +63,8 @@ export type AppVariables = {
   access: Access | null;
   /** Server-side session id carried by the JWT, used for immediate logout. */
   sessionId: string | null;
+  /** The second step of this sign-in, if one was given. */
+  mfaMethod: "totp" | "recovery" | null;
   /** Set only during an open command center session of active platform staff. */
   platform: Platform | null;
 };

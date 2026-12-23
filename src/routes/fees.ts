@@ -4,6 +4,7 @@ import { all, first, run, newId } from "../lib/db";
 import { z } from "zod";
 import { requireAuth, requireTenant, requireRole } from "../middleware/auth";
 import { audit } from "../lib/audit";
+import { BALANCE, PAID } from "../lib/cash";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -49,10 +50,13 @@ app.get("/invoices", async (c) => {
   const t = c.get("tenant")!;
   const status = c.req.query("status");
   const studentId = c.req.query("studentId");
-  let sql = "SELECT i.*, s.first_name, s.last_name FROM invoices i JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id WHERE i.tenant_id=?";
+  let sql = `SELECT i.*, ${PAID} AS paid, ${BALANCE} AS balance, s.first_name, s.last_name, s.admission_no FROM invoices i JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id WHERE i.tenant_id=?`;
   const params: any[] = [t.tenantId];
   if (status) { sql += " AND i.status=?"; params.push(status); }
   if (studentId) { sql += " AND i.student_id=?"; params.push(studentId); }
+  const q = (c.req.query("q") || "").trim().slice(0, 80);
+  if (q) { sql += " AND instr(lower(i.reference || ' ' || s.first_name || ' ' || s.last_name || ' ' || COALESCE(s.admission_no, '')), lower(?))"; params.push(q); }
+  if (c.req.query("open") === "1") sql += ` AND ${BALANCE} > 0`;
   sql += " ORDER BY i.issued_at DESC LIMIT 200";
   const rows = await all(c.env.DB, sql, params);
   return c.json({ invoices: rows });

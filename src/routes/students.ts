@@ -115,6 +115,9 @@ app.put("/:id", async (c) => {
 app.delete("/:id", async (c) => {
   const t = c.get("tenant")!;
   const r = requireRole("owner","admin")(c); if (r) return r;
+  // Deleting a learner deletes the invoices too, and with them the record of money received.
+  const paid = await first(c.env.DB, "SELECT 1 AS x FROM invoices i JOIN payment_intents p ON p.invoice_id = i.id JOIN receipts r ON r.payment_intent_id = p.id WHERE i.tenant_id = ? AND i.student_id = ? LIMIT 1", [t.tenantId, c.req.param("id")]);
+  if (paid) return c.json({ error: "This learner has receipts, which must be kept. Change the status to inactive instead.", code: "has_receipts" }, 409);
   await run(c.env.DB, "DELETE FROM students WHERE tenant_id=? AND id=?", [t.tenantId, c.req.param("id")]);
   const user = c.get("user")!;
   await audit(c.env, { tenantId: t.tenantId, actorUserId: user.id, action: "student.deleted", targetType: "student", targetId: c.req.param("id") });

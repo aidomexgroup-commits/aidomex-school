@@ -161,10 +161,29 @@ function UserView({ id, me, onBack }: { id: string; me: Me; onBack: () => void }
           </Card>
           {u.isStaff ? <p className="text-sm text-text">This person is platform staff. An owner changes their access under Platform staff.</p>
             : canModerate(me) && <Actions choices={choices} busy={busy} onSend={(action, reason) => send(`${path}/actions`, { action, reason }, `${KIND[action]}: saved.`)} />}
+          {canModerate(me) && !u.isStaff && u.twoStep && <ResetTwoStep busy={busy} onSend={(reason) => send(`${path}/reset-two-step`, { reason }, "Two-step sign-in was reset. The person was signed out and got an email.")} />}
           <History actions={data.actions} />
         </>
       )}
     </div>
+  );
+}
+
+/** The last way back in for somebody who lost the phone and the recovery codes. */
+function ResetTwoStep({ busy, onSend }: { busy: boolean; onSend: (reason: string) => Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  return (
+    <Card className="p-4 text-sm">
+      <h2 className="font-semibold text-text">Lost phone</h2>
+      <p className="mt-1 text-text-muted">First ask for a recovery code, or for an administrator of their school. Reset it here only after you checked who the person is.</p>
+      {!open ? <Button size="sm" variant="secondary" className="mt-3" onClick={() => setOpen(true)}>Reset two-step sign-in</Button> : (
+        <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); void onSend(reason).then((ok) => { if (ok) { setOpen(false); setReason(""); } }); }}>
+          <label className="block font-medium text-text">How did you check who this is?<textarea className="mt-1 block w-full rounded-lg border border-border bg-white px-3 py-2" rows={3} minLength={20} maxLength={500} required value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+          <div className="flex gap-2"><Button size="sm" disabled={busy}>Reset</Button><Button size="sm" type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button></div>
+        </form>
+      )}
+    </Card>
   );
 }
 

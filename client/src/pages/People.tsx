@@ -9,7 +9,7 @@ import Input from "../components/ui/Input";
 import { api } from "../lib/api";
 import { friendlyError } from "../lib/nextPath";
 
-const TABS = [["requests", "Parent requests"], ["links", "Connected parents"], ["members", "Members"]] as const;
+const TABS = [["requests", "Parent requests"], ["links", "Parent links"], ["members", "Members"]] as const;
 const ROLE: Record<string, string> = { owner: "Owner", admin: "Administrator", teacher: "Teacher", bursar: "Bursar", staff: "Staff", parent: "Parent", student: "Student" };
 const STATUS: Record<string, string> = { active: "Active", pending: "Waiting", invited: "Invited", suspended: "Suspended", revoked: "Access ended" };
 const day = (iso: string | null) => (iso ? new Date(/Z|\+/.test(iso) ? iso : iso.replace(" ", "T") + "Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -144,40 +144,92 @@ function Request({ r, busy, onDecide }: { r: any; busy: boolean; onDecide: (body
   );
 }
 
+const LISTS = [["waiting", "Waiting"], ["approved", "Approved"], ["closed", "Not approved or removed"]] as const;
+const LINK_STATUS: Record<string, [string, "success" | "warning" | "danger"]> = { pending: ["Waiting", "warning"], approved: ["Approved", "success"], rejected: ["Not approved", "danger"], revoked: ["Removed", "danger"] };
+const CHECK = "How did you check that this is the parent?";
+
 function Links() {
   const [q, setQ] = useState("");
-  const { data, error, load } = useList(`/people/links?q=${encodeURIComponent(q)}`);
+  const [list, setList] = useState<(typeof LISTS)[number][0]>("waiting");
+  const { data, error, load } = useList(`/people/links?status=${list}&q=${encodeURIComponent(q)}`);
   const { busy, decide, messages } = useDecide(load);
   const [asking, setAsking] = useState<{ id: string; action: "approve" | "remove" } | null>(null);
+  const [history, setHistory] = useState<string | null>(null);
+  // Nothing is ticked in advance, and there is no "all": every parent is chosen by a person.
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [together, setTogether] = useState(false);
+  const [result, setResult] = useState<{ approved: number; failed: { name: string; error: string }[] } | null>(null);
+  const [failed, setFailed] = useState("");
+  const [sending, setSending] = useState(false);
+  const links: any[] = data?.links || [];
+  const chosen = links.filter((l) => ticked.includes(l.id));
+  const reset = () => { setTicked([]); setTogether(false); setAsking(null); setHistory(null); setResult(null); setFailed(""); };
+  const approveTogether = async (reason: string) => {
+    setSending(true); setFailed("");
+    try {
+      const r = await api("/people/links/approve", { method: "POST", body: JSON.stringify({ ids: chosen.map((l) => l.id), reason }) });
+      setResult({ approved: r.approved, failed: r.results.filter((x: any) => !x.ok).map((x: any) => ({ name: chosen.find((l) => l.id === x.id)?.parentName || "", error: x.error })) });
+      setTicked([]); setTogether(false);
+      await load();
+    } catch (e) { setFailed(friendlyError(e)); }
+    finally { setSending(false); }
+  };
   return (
     <div className="space-y-4">
-      <Search label="Parent, child or number" onSearch={setQ} />
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
+        {LISTS.map(([key, label]) => <button key={key} aria-pressed={list === key} onClick={() => { reset(); setList(key); }} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${list === key ? "bg-brand-soft text-brand" : "text-text-muted hover:text-brand"}`}>{label}{data?.counts ? ` (${data.counts[key]})` : ""}</button>)}
+      </div>
+      <Search label="Parent, child or number" onSearch={(v) => { reset(); setQ(v); }} />
       {messages}
-      <State data={data?.links} error={error} load={load} empty={q ? "Nothing was found." : "No parent is connected yet."}>
+      {result && <div role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{result.approved} approved.{result.failed.length > 0 && <ul className="mt-1 list-disc pl-5 text-red-700">{result.failed.map((f, i) => <li key={i}>{f.name}: {f.error}</li>)}</ul>}</div>}
+      {failed && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{failed}</p>}
+      <State data={data?.links} error={error} load={load} empty={q ? "Nothing was found." : list === "waiting" ? "No parent is waiting for a decision." : "There is nothing here yet."}>
+        {list === "waiting" && (together && chosen.length > 0 ? (
+          <Card className="p-4 text-sm">
+            <p className="font-semibold text-text">{chosen.length === 1 ? "This parent will see this child:" : "These parents will see these children:"}</p>
+            <ul className="mt-2 list-disc pl-5 text-text">{chosen.map((l) => <li key={l.id}>{l.parentName}: {l.childName}</li>)}</ul>
+            <ReasonForm busy={sending} label={CHECK} onCancel={() => setTogether(false)} onSend={(reason) => void approveTogether(reason)} />
+          </Card>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3 text-sm text-text-muted"><Button size="sm" disabled={!chosen.length || busy} onClick={() => { setAsking(null); setResult(null); setTogether(true); }}>Approve selected ({chosen.length})</Button>Tick only parents you have checked. Up to 50 at a time.</div>
+        ))}
         <Card>
           <ul>
-            {data?.links.map((l: any) => (
+            {links.map((l: any) => (
               <li key={l.id} className="border-b border-border p-4 text-sm last:border-0">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-text">{l.childName}{l.className ? `, ${l.className}` : ""}{l.admissionNo ? `, ${l.admissionNo}` : ""}</p>
-                    <p className="break-words text-text">{l.parentName}{l.relationship ? ` (${l.relationship})` : ""}, {l.email}</p>
-                    <p className="text-text-muted">{l.status === "approved" ? `Approved ${day(l.decidedAt)}${l.decidedBy ? ` by ${l.decidedBy}` : ""}. ${l.reason || ""}` : "Not approved yet. This contact's email address belongs to an account."}</p>
+                  <div className="flex min-w-0 items-start gap-3">
+                    {l.status === "pending" && <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" aria-label={`Select ${l.parentName} for ${l.childName}`} disabled={together || !l.emailConfirmed || (ticked.length >= 50 && !ticked.includes(l.id))} checked={ticked.includes(l.id)} onChange={(e) => setTicked(e.target.checked ? [...ticked, l.id] : ticked.filter((x) => x !== l.id))} />}
+                    <div className="min-w-0">
+                      <p className="font-semibold text-text">{l.childName}{l.className ? `, ${l.className}` : ""}{l.admissionNo ? `, ${l.admissionNo}` : ""}{l.childStatus !== "active" ? ` (${l.childStatus})` : ""} <Badge tone={LINK_STATUS[l.status][1]}>{LINK_STATUS[l.status][0]}</Badge></p>
+                      <p className="text-text [overflow-wrap:anywhere]">{l.parentName}{l.relationship ? ` (${l.relationship})` : ""}, {l.email}{l.phone ? `, ${l.phone}` : ""}</p>
+                      {l.accountName && l.accountName !== l.parentName && <p className="text-text-muted">Name on the account: {l.accountName}</p>}
+                      {l.status === "pending" ? (!l.emailConfirmed && <p className="font-medium text-amber-800">The email address is not confirmed yet. The parent has to sign in with an email code first.</p>)
+                        : <p className="text-text-muted">{day(l.decidedAt)}{l.decidedBy ? ` by ${l.decidedBy}` : ""}. {l.reason}</p>}
+                    </div>
                   </div>
-                  <div className="flex shrink-0 gap-2">
-                    {l.status === "pending" && <Button size="sm" disabled={busy} onClick={() => setAsking({ id: l.id, action: "approve" })}>Approve</Button>}
-                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAsking({ id: l.id, action: "remove" })}>{l.status === "pending" ? "Do not approve" : "Remove"}</Button>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    {l.status === "pending" && <Button size="sm" disabled={busy || together || !l.emailConfirmed} onClick={() => setAsking({ id: l.id, action: "approve" })}>Approve</Button>}
+                    {["pending", "approved"].includes(l.status) && <Button size="sm" variant="secondary" disabled={busy || together} onClick={() => setAsking({ id: l.id, action: "remove" })}>{l.status === "pending" ? "Do not approve" : "Remove"}</Button>}
+                    <Button size="sm" variant="ghost" aria-expanded={history === l.id} onClick={() => setHistory(history === l.id ? null : l.id)}>History</Button>
                   </div>
                 </div>
-                {asking?.id === l.id && <ReasonForm key={asking!.action} busy={busy} label={asking!.action === "approve" ? "How did you check that this is the parent?" : "Reason. Only the school sees it."} onCancel={() => setAsking(null)}
-                  onSend={(reason) => void decide(`/people/links/${l.id}`, { action: asking!.action, reason }, asking!.action === "approve" ? `${l.parentName} can now see ${l.childName}.` : `${l.parentName} cannot see ${l.childName}.`).then((failed) => { if (!failed) setAsking(null); })} />}
+                {history === l.id && <History id={l.id} />}
+                {asking?.id === l.id && <ReasonForm key={asking!.action} busy={busy} label={asking!.action === "approve" ? CHECK : "Reason. Only the school sees it."} onCancel={() => setAsking(null)}
+                  onSend={(reason) => void decide(`/people/links/${l.id}`, { action: asking!.action, reason }, asking!.action === "approve" ? `${l.parentName} can now see ${l.childName}.` : `${l.parentName} cannot see ${l.childName}.`).then((no) => { if (!no) setAsking(null); })} />}
               </li>
             ))}
           </ul>
         </Card>
       </State>
+      {data?.counts?.noAccount > 0 && <p className="text-sm text-text-muted">{data.counts.noAccount} {data.counts.noAccount === 1 ? "contact has" : "contacts have"} no BigSchools account. They see nothing, and there is nothing to decide.</p>}
     </div>
   );
+}
+const EVENT: Record<string, string> = { "parent_link.approved": "Approved", "parent_link.rejected": "Not approved", "parent_link.revoked": "Removed", "guardian.created": "Contact added" };
+function History({ id }: { id: string }) {
+  const { data, error, load } = useList(`/people/links/${id}/history`);
+  return <div className="mt-3 rounded-lg bg-muted p-3"><State data={data?.history} error={error} load={load} empty="Nothing was decided yet."><ul className="space-y-1">{data?.history.map((h: any, i: number) => <li key={i} className="text-text">{day(h.at)}: {EVENT[h.action] || h.action}{h.by ? ` by ${h.by}` : ""}{h.reason ? `. ${h.reason}` : ""}</li>)}</ul></State></div>;
 }
 
 function Members() {
@@ -186,7 +238,7 @@ function Members() {
   const { busy, decide, messages } = useDecide(load);
   const [asking, setAsking] = useState<{ id: string; action: string } | null>(null);
   const [teaching, setTeaching] = useState<string | null>(null);
-  const LABEL: Record<string, string> = { suspend: "Reason for pausing this person's access", revoke: "Reason for ending this person's access", restore: "Reason for giving access back", parent: "Reason for giving access back, only as a parent" };
+  const LABEL: Record<string, string> = { suspend: "Reason for pausing this person's access", revoke: "Reason for ending this person's access", twostep: "How did you check that it is this person who lost the phone?", restore: "Reason for giving access back", parent: "Reason for giving access back, only as a parent" };
   return (
     <div className="space-y-4">
       <Search label="Name or email" onSearch={setQ} />
@@ -212,13 +264,14 @@ function Members() {
                         {m.status === "active" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask("suspend")}>Pause</Button>}
                         {["suspended", "revoked"].includes(m.status) && <Button size="sm" disabled={busy} onClick={() => ask("restore")}>Give access back</Button>}
                         {["suspended", "revoked"].includes(m.status) && staff && <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask("parent")}>Only as a parent</Button>}
+                        {m.status === "active" && m.twoStep && <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask("twostep")}>Lost phone</Button>}
                         {m.status !== "revoked" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask("revoke")}>End access</Button>}
                       </div>
                     )}
                     {m.you && m.status === "active" && staff && <Button size="sm" variant="secondary" onClick={() => setTeaching(teaching === m.id ? null : m.id)}>Classes</Button>}
                   </div>
                   {asking?.id === m.id && <ReasonForm key={asking!.action} busy={busy} label={LABEL[asking!.action]} onCancel={() => setAsking(null)}
-                    onSend={(reason) => void decide(`/people/members/${m.id}/status`, { action: asking!.action === "parent" ? "restore" : asking!.action, asParent: asking!.action === "parent" || undefined, reason }, `The access of ${m.name || m.email} was changed.`).then((failed) => { if (!failed) setAsking(null); })} />}
+                    onSend={(reason) => void (asking!.action === "twostep" ? decide(`/people/members/${m.id}/reset-two-step`, { reason }, `Two-step sign-in of ${m.name || m.email} was reset. They were signed out and got an email.`) : decide(`/people/members/${m.id}/status`, { action: asking!.action === "parent" ? "restore" : asking!.action, asParent: asking!.action === "parent" || undefined, reason }, `The access of ${m.name || m.email} was changed.`)).then((failed) => { if (!failed) setAsking(null); })} />}
                   {teaching === m.id && <Classes id={m.id} onChanged={load} />}
                 </li>
               );
