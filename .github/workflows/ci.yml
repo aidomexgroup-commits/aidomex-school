@@ -5,29 +5,40 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22 # the offline tests use node:sqlite
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
       - run: npm ci
+      - run: npm ci
+        working-directory: client
+      - name: Make throwaway settings
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" > .dev.vars
       - run: npm run typecheck
-      - run: npm test
+      - run: npm run lint
+        working-directory: client
       - run: npm run build:client
-      - name: Start wrangler dev
-        run: npx wrangler dev --port 8787 & echo $! > /tmp/wrangler.pid
-      - name: Wait for server
+      - run: npm test
+      - run: npm run test:offline
+      - run: npm run test:integration
+      - name: A running server sends API requests to the Worker
         run: |
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:8787/api/health && break
-            sleep 2
-          done
-      - name: Run integration tests
-        run: bash scripts/integration-test.sh
-      - name: Stop server
-        if: always()
-        run: kill $(cat /tmp/wrangler.pid) 2>/dev/null || true
+          npx wrangler dev --port 8787 > /tmp/dev.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8787/api/health | grep '"ok":true' && break; sleep 2; done
+          curl -sf http://localhost:8787/api/health | grep '"ok":true' || { cat /tmp/dev.log; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/students)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://localhost:8787/api/auth/login)" = 400
