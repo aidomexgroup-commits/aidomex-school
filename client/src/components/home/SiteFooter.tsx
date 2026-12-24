@@ -10,8 +10,8 @@ const legalLinks: [string, string][] = [
 ];
 
 const productLinks: [string, string][] = [
-  ["Features", "#features"],
-  ["Institutions", "#institutions"],
+  ["Explore education", "#discover"],
+  ["Get access", "#public-access"],
   ["Pricing", "#pricing"],
   ["Find a School", "/schools"],
   ["Login", "/login"],
@@ -21,7 +21,8 @@ const productLinks: [string, string][] = [
 export default function SiteFooter() {
   const year = new Date().getFullYear();
   return (
-    <footer id="about" className="bg-forest text-white">
+    <footer id="about" className="scroll-mt-16 bg-forest text-white lg:scroll-mt-20">
+      <div className="kerb" aria-hidden="true" />
       <div className="mx-auto max-w-7xl px-5 py-14 md:px-8">
         <div className="grid gap-10 md:grid-cols-4">
           <div className="md:col-span-2">

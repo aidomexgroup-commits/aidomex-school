@@ -1,6 +1,5 @@
 import HomeNav from "./HomeNav";
 import Hero from "./Hero";
-import Introduction from "./Introduction";
 import Pillars from "./Pillars";
 import Roles from "./Roles";
 import Modules from "./Modules";
@@ -19,7 +18,6 @@ export default function Landing() {
     <div className="bg-muted">
       <HomeNav />
       <Hero />
-      <Introduction />
       <Pillars />
       <Roles />
       <Modules />

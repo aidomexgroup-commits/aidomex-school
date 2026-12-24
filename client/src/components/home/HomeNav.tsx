@@ -4,8 +4,8 @@ import BrandLogo from "../BrandLogo";
 
 const links = [
   { label: "Home", href: "#home" },
-  { label: "Features", href: "#features" },
-  { label: "Institutions", href: "#institutions" },
+  { label: "Explore", href: "#discover" },
+  { label: "Get access", href: "#public-access" },
   { label: "Pricing", href: "#pricing" },
   { label: "About", href: "#about" },
   { label: "Contact", href: "mailto:info@bigschools.space" },
@@ -31,26 +31,26 @@ export default function HomeNav() {
 
   return (
     <header
-      className={`sticky top-0 z-50 transition-colors duration-300 ${
+      className={`home-nav sticky top-0 z-50 transition-colors duration-300 ${
         scrolled || open
-          ? "bg-ivory/95 backdrop-blur border-b border-border/80"
-          : "bg-forest/25 backdrop-blur-sm border-b border-white/10"
+          ? "bg-surface border-b border-border"
+          : "bg-gold border-b border-transparent"
       }`}
     >
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5 md:px-8 lg:h-20">
         <a href="#home" className="shrink-0 rounded-md" aria-label="BIG SCHOOLS home">
-          <BrandLogo size="sm" tone={scrolled || open ? "brand" : "light"} />
+          <BrandLogo size="sm" tone={scrolled || open ? "brand" : "onGold"} />
         </a>
 
-        <nav aria-label="Primary" className="hidden items-center gap-6 lg:flex">
+        <nav aria-label="Primary" className="hidden items-center gap-6 xl:flex">
           {links.map((l) => (
             <a
               key={l.label}
               href={l.href}
-              className={`text-[13px] font-medium transition-colors ${
+              className={`text-sm font-semibold transition-colors ${
                 scrolled
                   ? "text-text-muted hover:text-brand"
-                  : "text-white/85 hover:text-white"
+                  : "text-brand-dark hover:underline"
               }`}
             >
               {l.label}
@@ -58,26 +58,26 @@ export default function HomeNav() {
           ))}
           <Link
             to="/schools"
-            className={`text-[13px] font-medium transition-colors ${
-              scrolled ? "text-text-muted hover:text-brand" : "text-white/85 hover:text-white"
+            className={`text-sm font-semibold transition-colors ${
+              scrolled ? "text-text-muted hover:text-brand" : "text-brand-dark hover:underline"
             }`}
           >
             Find a School
           </Link>
         </nav>
 
-        <div className="hidden items-center gap-2 lg:flex">
+        <div className="hidden items-center gap-2 xl:flex">
           <Link
             to="/login"
             className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-              scrolled ? "text-brand hover:bg-brand-soft" : "text-white hover:bg-white/10"
+              scrolled ? "text-brand hover:bg-brand-soft" : "text-brand-dark hover:bg-brand-dark/10"
             }`}
           >
             Login
           </Link>
           <Link
             to="/register"
-            className="rounded-lg bg-gold px-4 py-2 text-sm font-semibold text-charcoal shadow-sm transition hover:brightness-95"
+            className="rounded-full bg-brand-dark px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand"
           >
             Get Started
           </Link>
@@ -89,7 +89,7 @@ export default function HomeNav() {
           aria-expanded={open}
           aria-controls="mobile-nav"
           aria-label={open ? "Close menu" : "Open menu"}
-          className={`rounded-lg p-2 lg:hidden ${scrolled || open ? "text-brand" : "text-white"}`}
+          className={`rounded-lg p-2 xl:hidden ${scrolled || open ? "text-brand" : "text-brand-dark"}`}
         >
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             {open ? <path d="M6 6l12 12M6 18L18 6" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
@@ -98,7 +98,7 @@ export default function HomeNav() {
       </div>
 
       {open && (
-        <div id="mobile-nav" className="border-t border-border bg-ivory lg:hidden">
+        <div id="mobile-nav" className="border-t border-border bg-ivory xl:hidden">
           <nav aria-label="Mobile" className="mx-auto flex max-w-7xl flex-col px-5 py-3">
             {links.map((l) => (
               <a
